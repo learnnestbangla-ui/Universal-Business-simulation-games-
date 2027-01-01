@@ -41,6 +41,8 @@ interface ActiveGain3D {
 export interface OfficeSceneCallbacks {
   onSelectEmployee: (employeeId: string) => void;
   onSelectWorkstation: (workstationId: string) => void;
+  /** Phase 03: the CEO character is a first-class 3D actor. */
+  onSelectCeo?: () => void;
   onBubblesUpdate: (bubbles: ProjectedBubble[], gains: FloatingGain[]) => void;
   onTickSimulation: (dt: number) => Array<{ revenue: number; x: number; z: number; y?: number }>;
   getState: () => GameState;
@@ -57,6 +59,10 @@ const _sunDay = new THREE.Color('#fff6e0');
 const _sunSunset = new THREE.Color('#ffaa77');
 const _sunNight = new THREE.Color('#8ca8ff');
 const _curSun = new THREE.Color();
+
+function hasCeoSelection(sel: { type: 'employee' | 'workstation' | null; id: string | null }): boolean {
+  return sel.type === 'employee' && sel.id === 'ceo';
+}
 
 function detectSoftwareGl(): boolean {
   try {
@@ -92,6 +98,7 @@ export class OfficeSceneController {
 
   private wsRigs = new Map<string, WorkstationRig>();
   private empRigs = new Map<string, CharacterRig>();
+  private ceoRig: CharacterRig | null = null;
   private pickables: THREE.Object3D[] = [];
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -401,9 +408,12 @@ export class OfficeSceneController {
 
     // Prefer employee over workstation if both overlap
     const empHit = hits.find((h) => h.object.userData.pickType === 'employee');
-    const hit = empHit ?? hits[0];
+    const ceoHit = hits.find((h) => h.object.userData.pickType === 'ceo');
+    const hit = ceoHit ?? empHit ?? hits[0];
     const { pickType, id } = hit.object.userData;
-    if (pickType === 'employee' && typeof id === 'string') {
+    if (pickType === 'ceo') {
+      this.cb.onSelectCeo?.();
+    } else if (pickType === 'employee' && typeof id === 'string') {
       this.cb.onSelectEmployee(id);
     } else if (pickType === 'workstation' && typeof id === 'string') {
       this.cb.onSelectWorkstation(id);
@@ -458,6 +468,24 @@ export class OfficeSceneController {
         this.pickables.push(rig.hitBox);
       }
     });
+
+    // Phase 03: CEO character — built once from the CEO profile, never an employee record.
+    const ceoProfile = state.phase3?.ceo;
+    if (ceoProfile) {
+      if (!this.ceoRig) {
+        this.ceoRig = buildCharacterModel('ceo', ceoProfile.appearance, this.shadowTex);
+        this.ceoRig.root.userData = { pickType: 'ceo', id: 'ceo' };
+        this.ceoRig.hitBox.userData = { pickType: 'ceo', id: 'ceo' };
+        this.scene.add(this.ceoRig.root);
+        this.pickables.push(this.ceoRig.hitBox);
+      }
+      const onFloor1 = (state.viewFloorId ?? 'floor_1') === 'floor_1';
+      this.ceoRig.root.visible = onFloor1;
+    } else if (this.ceoRig) {
+      this.scene.remove(this.ceoRig.root);
+      this.pickables = this.pickables.filter((p) => p !== this.ceoRig!.hitBox);
+      this.ceoRig = null;
+    }
 
     // Remove fired employees cleanly
     for (const [id, rig] of this.empRigs.entries()) {
@@ -705,6 +733,57 @@ export class OfficeSceneController {
     this.frameId = window.setTimeout(poll, 6);
   }
 
+  /** CEO animation: walks the office floor, sits at the executive desk, attends meetings. */
+  private animateCeo(state: GameState, nowSec: number) {
+    const rig = this.ceoRig;
+    const ceo = state.phase3?.ceo;
+    if (!rig || !ceo) return;
+    const walking = ceo.activity === 'walking';
+    rig.root.position.set(ceo.position.x, 0, ceo.position.z);
+    rig.root.rotation.y = ceo.facingRad;
+    rig.selectRing.visible = hasCeoSelection(this.cb.getSelection());
+    rig.coffeeCup.visible = false;
+
+    if (walking) {
+      const p = ceo.walkPhase;
+      rig.bodyGroup.position.y = Math.abs(Math.sin(p)) * 0.07;
+      rig.legL.rotation.x = Math.sin(p) * 0.58;
+      rig.legR.rotation.x = -Math.sin(p) * 0.58;
+      rig.armL.rotation.x = -Math.sin(p) * 0.48;
+      rig.armR.rotation.x = Math.sin(p) * 0.48;
+      rig.headGroup.rotation.x = 0;
+      rig.headGroup.rotation.y = 0;
+    } else if (ceo.seated) {
+      rig.bodyGroup.position.y = -0.06;
+      rig.legL.rotation.x = -1.35;
+      rig.legR.rotation.x = -1.35;
+      if (ceo.activity === 'using_computer' || ceo.activity === 'reviewing_reports') {
+        const t = nowSec * 9;
+        rig.armL.rotation.x = -0.95 + Math.sin(t) * 0.12;
+        rig.armR.rotation.x = -0.95 + Math.cos(t * 1.1) * 0.12;
+        rig.headGroup.rotation.x = 0.06;
+      } else if (ceo.activity === 'reading_documents') {
+        rig.armL.rotation.x = -1.15;
+        rig.armR.rotation.x = -1.15;
+        rig.headGroup.rotation.x = 0.18;
+      } else {
+        rig.armL.rotation.x = -0.55;
+        rig.armR.rotation.x = -0.55;
+        rig.headGroup.rotation.x = -0.04;
+        rig.headGroup.rotation.y = Math.sin(nowSec * 0.9) * 0.12;
+      }
+    } else {
+      // Standing / in a meeting: subtle idle sway.
+      rig.bodyGroup.position.y = 0;
+      rig.legL.rotation.x = 0;
+      rig.legR.rotation.x = 0;
+      rig.armL.rotation.x = Math.sin(nowSec * 1.6) * 0.12;
+      rig.armR.rotation.x = -Math.sin(nowSec * 1.6) * 0.12;
+      rig.headGroup.rotation.x = 0;
+      rig.headGroup.rotation.y = Math.sin(nowSec * 1.1) * 0.2;
+    }
+  }
+
   private animateEnvironment(state: GameState, nowSec: number, dt: number) {
     // 1. Moving outdoor cars on front road
     for (const car of this.plantSet.movingCars) {
@@ -771,6 +850,7 @@ export class OfficeSceneController {
     this.updateDayNightLighting(state.clock.hour, Boolean(state.infrastructure?.active && !state.infrastructure.generatorOwned));
     this.animateEnvironment(state, now / 1000, dt);
     this.animateCharacters(state, now / 1000);
+    this.animateCeo(state, now / 1000);
     this.broadcastBubbles(state, dt);
 
     this.renderer.render(this.scene, this.camera);

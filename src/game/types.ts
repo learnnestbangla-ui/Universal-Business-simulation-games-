@@ -1,3 +1,5 @@
+import type { Phase3State } from './phase3Types';
+
 export type GameScreen = 'title' | 'playing' | 'paused';
 
 export type ModalId =
@@ -27,7 +29,9 @@ export type ModalId =
   | 'level_up'
   | 'save_confirm'
   | 'exit_confirm'
-  | 'furniture_detail';
+  | 'furniture_detail'
+  | 'ceo'
+  | 'empire';
 
 export type DepartmentId =
   | 'management'
@@ -443,7 +447,18 @@ export interface EventLogEntry {
   category: 'positive' | 'negative' | 'opportunity';
 }
 
-export type MessageCategory = 'manager' | 'employee' | 'partner' | 'investor' | 'event' | 'contract';
+export type MessageCategory =
+  | 'manager'
+  | 'employee'
+  | 'partner'
+  | 'investor'
+  | 'event'
+  | 'contract'
+  | 'board'
+  | 'executive'
+  | 'competitor'
+  | 'crisis'
+  | 'finance';
 
 export interface GameMessage {
   id: string;
@@ -537,6 +552,9 @@ export interface OfflineReport {
   maintenanceExpenses?: number;
   loanInterest?: number;
   equipmentConditionLoss?: number;
+  /** Phase 03 offline corporate net (already applied to cash inside phase3Offline). */
+  phase3Net?: number;
+  phase3Summary?: string;
 }
 
 export interface GameSettings {
@@ -630,4 +648,6 @@ export interface GameState {
   holidays?: number[];
   customDepartmentCounter?: number;
   viewFloorId?: string;
+  /** Phase 03 corporate slice (CEO, investors, board, competitors, market, empire). */
+  phase3?: Phase3State;
 }

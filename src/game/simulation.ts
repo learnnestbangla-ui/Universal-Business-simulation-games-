@@ -73,39 +73,29 @@ import type {
   Workstation,
 } from './types';
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
-}
+import {
+  addLedger,
+  clamp,
+  formatClockTime,
+  formatCompactMoney,
+  formatMoney,
+  nextId,
+  pushMessage,
+} from './core';
+import {
+  ensurePhase3,
+  getExecutiveFinanceMultiplier,
+  getPhase3ProductivityMultiplier,
+  getPhase3RevenueMultiplier,
+  isEmployeeInMeeting,
+  noteSocialInteraction,
+  phase3Offline,
+  recordLegacyInvestorStake,
+  rolloverPhase3,
+  stepPhase3,
+} from './phase3';
 
-function nextId(state: GameState, prefix: string): string {
-  state.nextIdCounter += 1;
-  return `${prefix}_${state.nextIdCounter}`;
-}
-
-export function formatClockTime(hourFloat: number): string {
-  const hNorm = ((hourFloat % 24) + 24) % 24;
-  const h = Math.floor(hNorm);
-  const m = Math.floor((hNorm - h) * 60);
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
-}
-
-export function formatMoney(amount: number): string {
-  const rounded = Math.round(amount);
-  const abs = Math.abs(rounded);
-  const sign = rounded < 0 ? '-' : '';
-  return `${sign}$${abs.toLocaleString('en-US')}`;
-}
-
-export function formatCompactMoney(amount: number): string {
-  const rounded = Math.round(amount);
-  const abs = Math.abs(rounded);
-  const sign = rounded < 0 ? '-' : '';
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 10_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
-  return `${sign}$${abs.toLocaleString('en-US')}`;
-}
+export { formatClockTime, formatMoney, formatCompactMoney, addLedger, pushMessage } from './core';
 
 export function getActiveEventMultipliers(state: GameState): { revenueMul: number; productivityMul: number; outageActive: boolean } {
   let revenueMul = 1;
@@ -135,11 +125,11 @@ export function getActiveEventMultipliers(state: GameState): { revenueMul: numbe
   };
 }
 
-export function getBranchDailyIncome(prop: CityProperty): number {
+export function getBranchDailyIncome(prop: CityProperty, marketMultiplier = 1): number {
   if (!prop.owned || prop.isHeadquarters) return 0;
   const levelMul = 1 + (prop.branchLevel - 1) * 0.35;
   const mgrMul = prop.managerAssigned ? 1.15 : 1;
-  return Math.round(prop.baseIncomePerDay * levelMul * mgrMul);
+  return Math.round(prop.baseIncomePerDay * levelMul * mgrMul * marketMultiplier);
 }
 
 export function getBranchDailyExpense(prop: CityProperty): number {
@@ -171,6 +161,7 @@ export function createTaskForEmployee(state: GameState, emp: Employee): WorkTask
 }
 
 export function calculateEmployeeProductivity(state: GameState, emp: Employee): number {
+  const phase3ProdMul = getPhase3ProductivityMultiplier(state);
   const ws = state.workstations.find((w) => w.id === emp.assignedWorkstationId);
   const dept = state.departments[emp.departmentId];
   const skillMul = 0.65 + emp.skill / 110;
@@ -192,7 +183,13 @@ export function calculateEmployeeProductivity(state: GameState, emp: Employee): 
   const roomBonus = getRoomProductivityBonus(state, emp.departmentId);
   const motivationMul = 0.85 + ((emp.motivation ?? 70) / 100) * 0.3;
   const outageMul = getOutageProductivityMultiplier(state, ws?.id ?? emp.assignedWorkstationId);
-  return Math.round(clamp(skillMul * equipMul * energyMul * happyMul * deptMul * officeMul * productivityMul * motivationMul * outageMul * (1 + equipBonus + roomBonus) * 100, 5, 320));
+  return Math.round(
+    clamp(
+      skillMul * equipMul * energyMul * happyMul * deptMul * officeMul * productivityMul * motivationMul * outageMul * phase3ProdMul * (1 + equipBonus + roomBonus) * 100,
+      5,
+      360
+    )
+  );
 }
 
 
@@ -411,6 +408,7 @@ export function refreshCandidates(state: GameState) {
   for (const c of state.candidates) c.availableUntilDay = state.clock.day + 3;
 }
 export function recordSocialInteraction(state: GameState, a: Employee, b: Employee, positive: boolean) {
+  noteSocialInteraction(state, { id: a.id, name: a.name, skill: a.skill }, { id: b.id, name: b.name, skill: b.skill }, positive);
   a.relationships = a.relationships ?? {}; b.relationships = b.relationships ?? {};
   const delta = positive ? 4 : -5;
   a.relationships[b.id] = clamp((a.relationships[b.id] ?? 50) + delta, 0, 100);
@@ -479,8 +477,9 @@ export function calculateDailyNetProjection(state: GameState): {
   const deptOverhead = calculateDailyDepartmentBudgetCost(state);
   let branchIncome = 0;
   let branchExpense = 0;
+  const marketMul = getPhase3RevenueMultiplier(state);
   for (const p of state.cityProperties) {
-    branchIncome += getBranchDailyIncome(p);
+    branchIncome += getBranchDailyIncome(p, marketMul);
     branchExpense += getBranchDailyExpense(p);
   }
   const electricity = Math.round((calculatePowerConsumptionWatts(state) / 1000) * 10 * ELECTRICITY_RATE_PER_KWH);
@@ -507,48 +506,6 @@ export function calculateAverageProductivity(state: GameState): number {
   if (state.employees.length === 0) return 0;
   const total = state.employees.reduce((acc, e) => acc + calculateEmployeeProductivity(state, e), 0);
   return Math.round(total / state.employees.length);
-}
-
-function addLedger(
-  state: GameState,
-  txId: string,
-  type: 'income' | 'expense',
-  category: string,
-  description: string,
-  amount: number
-) {
-  const intAmount = Math.round(Math.max(0, amount));
-  if (intAmount <= 0) return;
-  if (state.processedTxIds.includes(txId)) return;
-  state.processedTxIds.push(txId);
-  if (state.processedTxIds.length > 250) {
-    state.processedTxIds.splice(0, state.processedTxIds.length - 250);
-  }
-  state.ledger.unshift({
-    id: txId,
-    day: state.clock.day,
-    timeLabel: formatClockTime(state.clock.hour),
-    type,
-    category,
-    description,
-    amount: intAmount,
-  });
-  if (state.ledger.length > 150) {
-    state.ledger.length = 150;
-  }
-}
-
-export function pushMessage(state: GameState, msg: Omit<GameMessage, 'id' | 'day' | 'timeLabel' | 'read'>) {
-  state.messages.unshift({
-    ...msg,
-    id: nextId(state, 'msg'),
-    day: state.clock.day,
-    timeLabel: formatClockTime(state.clock.hour),
-    read: false,
-  });
-  if (state.messages.length > 75) {
-    state.messages.length = 75;
-  }
 }
 
 function setBubble(
@@ -931,7 +888,9 @@ export function createInitialGameState(): GameState {
     const mgr = state.departments[emp.departmentId]?.managerId;
     emp.managerId = mgr && mgr !== emp.id ? mgr : null;
   }
-  return ensurePhase2(state);
+  ensurePhase2(state);
+  ensurePhase3(state);
+  return state;
 }
 
 export interface SimulationEvents {
@@ -1100,6 +1059,29 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
   const isWorkHours = hour >= emp.scheduleStartHour && hour < emp.scheduleEndHour && !onLeave && isEmployeeWorkDay(state, emp);
   const isLunchHour = hour >= 12.0 && hour < 13.0;
   const ws = state.workstations.find((w) => w.id === emp.assignedWorkstationId);
+
+  // Phase 03: employees attending a corporate meeting are unavailable for normal work.
+  if (isEmployeeInMeeting(state, emp.id)) {
+    const walkingToMeeting = emp.state === 'walking' && emp.nextStateAfterWalk === 'meeting_manager';
+    if (walkingToMeeting) {
+      // Keep walking — the walking branch below completes navigation.
+    } else if (emp.state !== 'meeting_manager') {
+      releaseChair(state, emp);
+      startWalkingTo(state, emp, OFFICE_POINTS.meetingRoomSpot, 'meeting_manager', 'floor_1');
+      setBubble(emp, 'Heading to the meeting', 'speech', 'chart', 4);
+      return;
+    } else {
+      if (emp.bubble) {
+        emp.bubble.timer -= dt;
+        if (emp.bubble.timer <= 0) emp.bubble = null;
+      }
+      emp.state = 'meeting_manager';
+      emp.stateTimer = Math.max(emp.stateTimer, 0.5);
+      emp.needs.stress = clamp(emp.needs.stress - dt * 6, 0, 100);
+      emp.needs.social = clamp(emp.needs.social + dt * 8, 0, 100);
+      return;
+    }
+  }
 
   if (emp.bubble) {
     emp.bubble.timer -= dt;
@@ -1382,7 +1364,8 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
         const task = emp.activeTask;
         task.completed = true;
         const { revenueMul } = getActiveEventMultipliers(state);
-        const revenue = Math.round(task.baseRevenue * task.qualityMultiplier * revenueMul);
+        const phase3RevenueMul = getPhase3RevenueMultiplier(state);
+        const revenue = Math.round(task.baseRevenue * task.qualityMultiplier * revenueMul * phase3RevenueMul);
         state.cash += revenue;
         state.totalRevenue += revenue;
         emp.totalRevenueGenerated += revenue;
@@ -1806,8 +1789,9 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
   const deptOverhead = calculateDailyDepartmentBudgetCost(state);
   let branchIncome = 0;
   let branchExpense = 0;
+  const marketMul = getPhase3RevenueMultiplier(state);
   for (const p of state.cityProperties) {
-    branchIncome += getBranchDailyIncome(p);
+    branchIncome += getBranchDailyIncome(p, marketMul);
     branchExpense += getBranchDailyExpense(p);
   }
 
@@ -1880,7 +1864,7 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
   if (state.bank) {
     for (const loan of state.bank.loans) {
       if (loan.status !== 'active') continue;
-      const interest = Math.round(loan.remaining * loan.dailyRate);
+      const interest = Math.round(loan.remaining * loan.dailyRate * getExecutiveFinanceMultiplier(state));
       loanInterestToday += interest;
       loan.remaining += interest;
       state.bank.totalInterestPaid += interest;
@@ -1949,6 +1933,10 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
     const kind = kinds[(state.clock.day + state.nextIdCounter) % kinds.length];
     triggerInfrastructureFault(state, kind, kind === 'computer_breakdown' ? (state.workstations.find((w) => w.unlocked && !w.isExecutive)?.id ?? null) : null);
   }
+
+  // 2c. Phase 03 corporate rollover: market, competitors, investors, executives,
+  // companies, branches, partnerships, governance, dividends, corporate events.
+  rolloverPhase3(state);
 
   // 3. Employee happiness / resignation risk check
   for (let i = state.employees.length - 1; i >= 0; i--) {
@@ -2100,6 +2088,13 @@ export function stepSimulation(state: GameState, rawDt: number): SimulationEvent
     stepEmployeeAI(state, emp, simDt, events);
   }
   applyWalkingCollisionSeparation(state.employees, simDt);
+
+  // Phase 03 per-frame pulse: CEO presence in the 3D office + meeting lifecycle.
+  const p3Tick = stepPhase3(state, simDt);
+  if (p3Tick.toastText) {
+    state.toastText = p3Tick.toastText;
+    state.toastTimer = 4;
+  }
 
   if (state.clock.hour >= 8 && state.clock.hour < 18) {
     state.cleanliness = clamp(state.cleanliness - simDt * 0.04, 40, 100);
@@ -2544,6 +2539,7 @@ export function respondToInvestor(
     `${inv.firmName} (${inv.equityPct}% equity)`,
     inv.offerCash
   );
+  recordLegacyInvestorStake(state, inv.investorName, inv.firmName, inv.offerCash, inv.equityPct);
   grantPlayerXp(state, 120);
   state.toastText = `Investment closed! +${formatMoney(inv.offerCash)} from ${inv.firmName}.`;
   state.toastTimer = 5;
@@ -2626,6 +2622,11 @@ export function acceptContract(state: GameState, contractId: string): { ok: bool
   ctr.status = 'active';
   ctr.deadlineDay = state.clock.day + ctr.durationDays;
   ctr.tasksCompleted = 0;
+  // Phase 03: contract economics move with the market + CEO/executive commercial performance.
+  const marketMultiplier = getPhase3RevenueMultiplier(state);
+  if (Math.abs(marketMultiplier - 1) > 0.01) {
+    ctr.rewardCash = Math.max(100, Math.round(ctr.rewardCash * marketMultiplier));
+  }
   ensureAvailableContracts(state, 3);
   state.toastText = `Accepted "${ctr.title}" (${ctr.tasksRequired} ${ctr.departmentId} tasks).`;
   state.toastTimer = 4.5;
@@ -3443,6 +3444,14 @@ export function applyOfflineReport(state: GameState, report: OfflineReport): boo
     `${report.tasksCompleted} tasks + branches while away (${report.simulatedWorkHours}h)`,
     report.netProfit
   );
+  // Phase 03: deterministic corporate offline progression (market, competitors, investors,
+  // branches, partnerships, subsidiaries). Cash movements are applied here exactly once.
+  const p3Offline = phase3Offline(state, report.awaySeconds);
+  if (p3Offline) {
+    report.phase3Net = p3Offline.branchNet + p3Offline.partnershipNet + p3Offline.subsidiaryNet;
+    report.phase3Summary = p3Offline.summary;
+  }
+
   state.pendingOfflineReport = null;
   state.toastText = `Offline earnings collected: +${formatMoney(report.netProfit)}!`;
   state.toastTimer = 4.5;
@@ -3462,7 +3471,7 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
     const parsed = JSON.parse(raw) as Partial<GameState>;
     if (
       !parsed ||
-      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== SAVE_VERSION) ||
+      ![1, 2, 3, SAVE_VERSION].includes(parsed.version as number) ||
       typeof parsed.cash !== 'number' ||
       !Number.isFinite(parsed.cash) ||
       !Array.isArray(parsed.employees) ||
@@ -3573,6 +3582,7 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
     };
 
     ensurePhase2(restored);
+    ensurePhase3(restored);
     // Release orphaned chair locks & prevent double occupancy
     const claimed = new Set<string>();
     for (const ws of restored.workstations) {

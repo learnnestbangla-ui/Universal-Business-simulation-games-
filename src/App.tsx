@@ -5,6 +5,7 @@ import { TitleLogoSvg } from './components/GameIcons';
 import { ManagementModals, type ModalActions } from './components/ManagementModals';
 import { Phase2Modals, type Phase2ModalActions } from './components/Phase2Modals';
 import { Phase2SystemsModals, type Phase2SystemsActions } from './components/Phase2SystemsModals';
+import { Phase3Modals, type Phase3Actions } from './components/Phase3Modals';
 import { ThoughtBubblesOverlay } from './components/ThoughtBubblesOverlay';
 import { soundEngine } from './game/audio';
 import {
@@ -75,6 +76,37 @@ import {
   upgradeOfficeFacility,
   upgradeWorkstationPart,
 } from './game/simulation';
+import {
+  appointExecutive,
+  appointIndependentBoardMember,
+  assignBranchManager,
+  cancelMeeting,
+  closeAcquisition,
+  closeBranch,
+  createFundingRound,
+  dismissExecutive,
+  improveCeoSkill,
+  makeAcquisitionOffer,
+  openBranch,
+  openInvestorConversation,
+  payDividends,
+  prepareBoardAgenda,
+  raiseExecutiveSalary,
+  rejectAcquisitionDeal,
+  requestAcquisitionApproval,
+  resolveCorporateEvent,
+  respondToInvestorConversation,
+  runDueDiligence,
+  scheduleBoardMeeting,
+  scheduleMeeting,
+  setBrandIdentity,
+  setDividendPolicy,
+  signPartnership,
+  switchActiveCompany,
+  terminatePartnership,
+  toggleSharedService,
+  voteOnResolution,
+} from './game/phase3';
 import type { GameScreen, GameState, ModalId } from './game/types';
 
 function shouldAutostart(): boolean {
@@ -200,6 +232,11 @@ export default function App() {
         setSelectedEmpId(null);
         setSelectedWsId(wsId);
         setActiveModal('furniture_detail');
+        forceUiSync();
+      },
+      onSelectCeo: () => {
+        soundEngine.playClick();
+        setActiveModal('ceo');
         forceUiSync();
       },
       onBubblesUpdate: (b, g) => {
@@ -664,6 +701,191 @@ export default function App() {
     },
   };
 
+
+  const phase3Actions: Phase3Actions = {
+    onClose: actions.onClose,
+    onOpenModal: actions.onOpenModal,
+    onAdvanceCeoSkill: (skill) => {
+      improveCeoSkill(stateRef.current, skill, 1);
+      stateRef.current.toastText = `CEO ${skill} improved.`;
+      stateRef.current.toastTimer = 3;
+      soundEngine.playClick();
+      forceUiSync();
+    },
+    onOpenInvestorConversation: (investorId, topic) => {
+      const r = openInvestorConversation(stateRef.current, investorId, topic);
+      if (r.ok) { soundEngine.playNotify(); saveToLocalStorage(stateRef.current); }
+      else if (r.error) { soundEngine.playError(); showToast(r.error); }
+      forceUiSync();
+    },
+    onRespondConversation: (conversationId, optionId) => {
+      const r = respondToInvestorConversation(stateRef.current, conversationId, optionId);
+      if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); if (r.outcome) showToast(r.outcome); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onAcceptFunding: (investorId) => {
+      const r = createFundingRound(stateRef.current, investorId);
+      if (r.ok) { soundEngine.playLevelUp(); saveToLocalStorage(stateRef.current); showToast(`Funding closed: +$${(r.cashRaised ?? 0).toLocaleString()} for ${r.equityPct}%`); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onVoteResolution: (resolutionId) => {
+      const r = voteOnResolution(stateRef.current, resolutionId);
+      if (r.ok) { soundEngine.playNotify(); saveToLocalStorage(stateRef.current); if (r.note) showToast(`Board ${r.status}: ${r.note}`); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onScheduleBoardMeeting: (kind) => {
+      const r = scheduleBoardMeeting(stateRef.current, kind);
+      if (r.ok) { soundEngine.playNotify(); saveToLocalStorage(stateRef.current); showToast('Board meeting scheduled.'); }
+      else if (r.error) showToast(r.error);
+      forceUiSync();
+    },
+    onPrepareBoardAgenda: () => {
+      const r = prepareBoardAgenda(stateRef.current);
+      soundEngine.playNotify();
+      saveToLocalStorage(stateRef.current);
+      showToast(`${r.resolutions.length} resolution(s) tabled.`);
+      forceUiSync();
+    },
+    onAppointBoardMember: (seedIndex) => {
+      const r = appointIndependentBoardMember(stateRef.current, seedIndex);
+      if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); showToast(`${r.member?.name} joined the board.`); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onAppointExecutive: (role, employeeId) => {
+      if (!employeeId) { showToast('Select an employee first.'); return; }
+      const r = appointExecutive(stateRef.current, role, employeeId);
+      if (r.ok) {
+        soundEngine.playUpgrade();
+        saveToLocalStorage(stateRef.current);
+        showToast(r.pendingBoard ? `${role} appointment tabled for board approval.` : `${role} appointed.`);
+      } else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onDismissExecutive: (execId) => {
+      const r = dismissExecutive(stateRef.current, execId);
+      if (r.ok) { soundEngine.playClick(); saveToLocalStorage(stateRef.current); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onRaiseExecutiveSalary: (execId) => {
+      const r = raiseExecutiveSalary(stateRef.current, execId, 10);
+      if (r.ok) { soundEngine.playCash(); saveToLocalStorage(stateRef.current); showToast('Pay review approved (+10%).'); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onMakeAcquisitionOffer: (dealId, amount) => {
+      const r = makeAcquisitionOffer(stateRef.current, dealId, amount);
+      if (r.ok) { soundEngine.playNotify(); saveToLocalStorage(stateRef.current); if (r.message) showToast(r.message); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onRunDueDiligence: (dealId) => {
+      const r = runDueDiligence(stateRef.current, dealId);
+      if (r.ok) { soundEngine.playNotify(); saveToLocalStorage(stateRef.current); if (r.findings) showToast(r.findings); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onRequestAcquisitionApproval: (dealId) => {
+      const r = requestAcquisitionApproval(stateRef.current, dealId);
+      if (r.ok) { soundEngine.playNotify(); saveToLocalStorage(stateRef.current); showToast('Board resolution opened for the acquisition.'); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onCloseAcquisition: (dealId) => {
+      const r = closeAcquisition(stateRef.current, dealId);
+      if (r.ok) { soundEngine.playLevelUp(); saveToLocalStorage(stateRef.current); showToast('Acquisition closed — company added to the portfolio.'); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onRejectDeal: (dealId) => {
+      const r = rejectAcquisitionDeal(stateRef.current, dealId);
+      if (r.ok) soundEngine.playClick();
+      else if (r.error) showToast(r.error);
+      forceUiSync();
+    },
+    onSwitchCompany: (companyId) => {
+      const r = switchActiveCompany(stateRef.current, companyId);
+      if (r.ok) { soundEngine.playClick(); saveToLocalStorage(stateRef.current); }
+      else if (r.error) showToast(r.error);
+      forceUiSync();
+    },
+    onToggleSharedService: (companyId, service) => {
+      const r = toggleSharedService(stateRef.current, companyId, service);
+      if (r.ok) { soundEngine.playClick(); saveToLocalStorage(stateRef.current); }
+      else if (r.error) showToast(r.error);
+      forceUiSync();
+    },
+    onOpenBranch: (tier) => {
+      const r = openBranch(stateRef.current, tier);
+      if (r.ok) { soundEngine.playLevelUp(); saveToLocalStorage(stateRef.current); showToast(`${r.branch?.locationName ?? 'Branch'} opened!`); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onAssignBranchManager: (branchId, employeeId) => {
+      const r = assignBranchManager(stateRef.current, branchId, employeeId);
+      if (r.ok) { soundEngine.playClick(); saveToLocalStorage(stateRef.current); }
+      else if (r.error) showToast(r.error);
+      forceUiSync();
+    },
+    onCloseBranch: (branchId) => {
+      const r = closeBranch(stateRef.current, branchId);
+      if (r.ok) { soundEngine.playClick(); saveToLocalStorage(stateRef.current); }
+      else if (r.error) showToast(r.error);
+      forceUiSync();
+    },
+    onResolveCorporateEvent: (eventId, optionId) => {
+      const r = resolveCorporateEvent(stateRef.current, eventId, optionId);
+      if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); if (r.outcome) showToast(r.outcome); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onSignPartnership: (index) => {
+      const r = signPartnership(stateRef.current, index);
+      if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); showToast(`Partnership signed with ${r.partnership?.partnerName}.`); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onTerminatePartnership: (id) => {
+      const r = terminatePartnership(stateRef.current, id);
+      if (r.ok) { soundEngine.playClick(); saveToLocalStorage(stateRef.current); }
+      else if (r.error) showToast(r.error);
+      forceUiSync();
+    },
+    onScheduleMeeting: (kind) => {
+      const r = scheduleMeeting(stateRef.current, kind);
+      if (r.ok) { soundEngine.playNotify(); saveToLocalStorage(stateRef.current); showToast(`${r.meeting?.title} scheduled.`); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onCancelMeeting: (id) => {
+      const r = cancelMeeting(stateRef.current, id);
+      if (r.ok) soundEngine.playClick();
+      else if (r.error) showToast(r.error);
+      forceUiSync();
+    },
+    onSetDividendPolicy: (pct) => {
+      setDividendPolicy(stateRef.current, pct);
+      soundEngine.playClick();
+      saveToLocalStorage(stateRef.current);
+      forceUiSync();
+    },
+    onPayDividends: () => {
+      const r = payDividends(stateRef.current, true);
+      if (r.ok) { soundEngine.playCash(); saveToLocalStorage(stateRef.current); showToast(`Dividend paid: $${r.paid.toLocaleString()}`); }
+      else { soundEngine.playError(); if (r.error) showToast(r.error); }
+      forceUiSync();
+    },
+    onSetBrandIdentity: (patch) => {
+      setBrandIdentity(stateRef.current, patch);
+      saveToLocalStorage(stateRef.current);
+      forceUiSync();
+    },
+  };
+
   // Read live state (uiVersion forces fresh render on throttled sync ticks)
   void uiVersion;
   const state = stateRef.current;
@@ -779,6 +1001,12 @@ export default function App() {
             state={state}
             activeModal={activeModal}
             actions={phase2SystemsActions}
+          />
+
+          <Phase3Modals
+            state={state}
+            activeModal={activeModal}
+            actions={phase3Actions}
           />
         </>
       )}
