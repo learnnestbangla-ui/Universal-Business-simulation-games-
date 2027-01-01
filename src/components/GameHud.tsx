@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   FastForward,
   Info,
+  Lock,
   Mail,
   MapPin,
   Minus,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Settings,
   TrendingUp,
+  Zap,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -41,6 +43,7 @@ import {
 interface GameHudProps {
   state: GameState;
   activeModal: ModalId;
+  onSwitchFloor: (floorId: string) => void;
   onOpenModal: (modal: ModalId) => void;
   onSetSpeed: (speed: 0 | 1 | 2 | 4) => void;
   onZoom: (delta: number) => void;
@@ -51,6 +54,7 @@ interface GameHudProps {
 export function GameHud({
   state,
   activeModal,
+  onSwitchFloor,
   onOpenModal,
   onSetSpeed,
   onZoom,
@@ -68,6 +72,7 @@ export function GameHud({
   const activeEventsCount = state.activeEvents.filter((e) => !e.resolved).length;
   const xpPct = Math.min(100, Math.round((state.xp / Math.max(1, state.xpToNext)) * 100));
   const isNight = state.clock.hour >= 19 || state.clock.hour < 6;
+  const viewedFloor = state.viewFloorId ?? 'floor_1';
   const activeWorkers = state.employees.filter((e) => e.state === 'working').length;
 
   return (
@@ -143,6 +148,19 @@ export function GameHud({
               {state.energy}/{state.maxEnergy}
             </span>
           </button>
+        </div>
+
+        {/* Floor Switcher (real stacked floors) */}
+        <div className="pointer-events-auto hidden shrink-0 items-center gap-1 rounded-2xl border-[3px] border-white bg-[#dbeafe]/95 p-1 shadow-[0_4px_0_#2563eb] sm:flex" role="tablist" aria-label="Office floor">
+          {(state.floors ?? []).map((f) => {
+            const active = viewedFloor === f.id;
+            const label = f.id === 'floor_1' ? 'F1' : f.id === 'floor_2' ? 'F2' : 'F3';
+            return (
+              <button key={f.id} type="button" role="tab" aria-selected={active} aria-label={f.unlocked ? `View ${f.name}` : `${f.name} locked`} disabled={!f.unlocked} onClick={() => onSwitchFloor(f.id)} className={`${active ? 'clay-btn-blue' : f.unlocked ? 'clay-nav-btn text-[#1e3a8a]' : 'text-slate-400'} flex h-8 min-w-[40px] cursor-pointer items-center justify-center gap-0.5 rounded-xl px-1.5 font-display text-xs font-bold disabled:cursor-not-allowed disabled:opacity-60`}>
+                {!f.unlocked && <Lock className="h-3 w-3" />}{label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Clock, Speed & Settings Cluster */}
@@ -330,6 +348,25 @@ export function GameHud({
               <ArrowUpCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </span>
             <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Upgrade</span>
+          </button>
+
+          <button type="button" onClick={() => onOpenModal('expansion')} aria-label="Office Expansion" className="clay-nav-btn flex w-14 cursor-pointer flex-col items-center rounded-2xl px-1 py-1.5 text-[#1e3a8a] sm:w-[76px]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white sm:h-7 sm:w-7"><Building2 className="h-4 w-4" /></span>
+            <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Expand</span>
+          </button>
+          <button type="button" onClick={() => onOpenModal('banking')} aria-label="Banking" className="clay-nav-btn relative hidden w-16 cursor-pointer flex-col items-center rounded-2xl px-1.5 py-2 text-[#1e3a8a] sm:flex sm:w-[76px]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-b from-[#fde047] to-[#d97706] text-white"><Wallet className="h-4 w-4" /></span>
+            <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Bank</span>
+            {(state.bank?.loans ?? []).some((l) => l.status === 'active') && <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full border-2 border-white bg-[#ef4444] px-1 text-[10px] font-extrabold text-white">!</span>}
+          </button>
+          <button type="button" onClick={() => onOpenModal('recruitment')} aria-label="Recruitment" className="clay-nav-btn relative hidden w-16 cursor-pointer flex-col items-center rounded-2xl px-1.5 py-2 text-[#1e3a8a] sm:flex sm:w-[76px]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-b from-[#4ade80] to-[#15803d] text-white"><Users className="h-4 w-4" /></span>
+            <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Recruit</span>
+          </button>
+          <button type="button" onClick={() => onOpenModal('infrastructure')} aria-label="Infrastructure" className="clay-nav-btn relative hidden w-16 cursor-pointer flex-col items-center rounded-2xl px-1.5 py-2 text-[#1e3a8a] sm:flex sm:w-[76px]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-b from-[#a78bfa] to-[#7c3aed] text-white"><Zap className="h-4 w-4" /></span>
+            <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Power</span>
+            {state.infrastructure?.active && <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full border-2 border-white bg-[#ef4444] px-1 text-[10px] font-extrabold text-white">!</span>}
           </button>
 
           <button

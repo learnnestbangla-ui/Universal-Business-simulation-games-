@@ -52,6 +52,8 @@ import {
   formatClockTime,
   formatCompactMoney,
   formatMoney,
+  getFinancialReport,
+  getProfitAndLoss,
   getBranchDailyExpense,
   getBranchDailyIncome,
 } from '../game/simulation';
@@ -94,6 +96,15 @@ export interface ModalActions {
   onResumeGame: () => void;
   onReturnToTitle: () => void;
   onAdvanceClockTo: (hour: number) => void;
+  onGrantBonus: (empId: string) => void;
+  onGrantLeave: (empId: string) => void;
+  onDemote: (empId: string) => void;
+  onRepairEquipment: (id: string) => void;
+  onUpgradeEquipment: (id: string) => void;
+  onReplaceEquipment: (id: string) => void;
+  onSellEquipment: (id: string) => void;
+  onRespondManager: (reqId: string, action: 'approve' | 'reject' | 'postpone') => void;
+  onCreateDepartment: (name: string) => void;
 }
 
 interface ManagementModalsProps {
@@ -153,6 +164,7 @@ export function ManagementModals({
   const [empTab, setEmpTab] = useState<'roster' | 'hire'>('roster');
   const [upgTab, setUpgTab] = useState<'workstations' | 'facilities'>('workstations');
   const [msgTab, setMsgTab] = useState<'all' | 'manager' | 'employee' | 'investor' | 'event' | 'contract'>('all');
+  const [newDeptName, setNewDeptName] = useState('');
 
   // Offline earnings modal takes priority if pending
   if (state.pendingOfflineReport && !state.pendingOfflineReport.claimed && activeModal !== 'settings') {
@@ -321,6 +333,9 @@ export function ManagementModals({
           </div>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
+            <button type="button" onClick={() => actions.onOpenModal('recruitment')} className="clay-btn-purple cursor-pointer rounded-2xl p-3 text-left text-xs font-extrabold sm:col-span-2">
+              Open Advanced Recruitment — full candidate profiles, tiers (Junior → Executive), offers & availability →
+            </button>
             {HIRE_CANDIDATE_POOL.map((c, idx) => (
               <div key={c.name} className="clay-card flex items-center justify-between gap-3 rounded-2xl p-3">
                 <div className="min-w-0">
@@ -424,6 +439,27 @@ export function ManagementModals({
             <MeterBar label="Bladder (lower better)" value={emp.needs.bladder} color="#06b6d4" />
             <MeterBar label="Social" value={emp.needs.social} color="#a855f7" />
             <MeterBar label="Stress (lower better)" value={emp.needs.stress} color="#ef4444" />
+            <MeterBar label="Thirst (lower better)" value={emp.needs.thirst ?? 25} color="#38bdf8" />
+            <MeterBar label="Comfort" value={emp.needs.comfort ?? 60} color="#34d399" />
+            <MeterBar label="Hygiene" value={emp.needs.hygiene ?? 70} color="#2dd4bf" />
+            <MeterBar label="Recreation" value={emp.needs.recreation ?? 60} color="#f472b6" />
+          </div>
+
+          <div className="clay-card rounded-2xl p-3 text-xs font-bold text-slate-600">
+            <div className="font-display text-sm font-bold text-[#1e3a8a]">Profile — {emp.tier ?? 'Regular'} · Age {(emp as any).age ?? '—'}</div>
+            <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1">
+              <span>Education: {(emp as any).education ?? '—'}</span>
+              <span>Personality: {(emp as any).personality ?? '—'}</span>
+              <span>Motivation: {Math.round((emp as any).motivation ?? emp.happiness)}%</span>
+              <span>Career satisfaction: {Math.round((emp as any).careerSatisfaction ?? emp.happiness)}%</span>
+              <span>Work ethic: {(emp as any).workEthic ?? '—'} · Potential: {(emp as any).potential ?? '—'}</span>
+              <span>Experience: {(emp as any).experienceYears ?? '—'}y · Shift: {(emp as any).shiftPattern ?? 'standard'}</span>
+              <span>Tech {(emp.skills as any)?.technical ?? emp.skill} · Comms {(emp.skills as any)?.communication ?? '—'}</span>
+              <span>Salary earned: {formatCompactMoney((emp as any).totalSalaryEarned ?? 0)}</span>
+            </div>
+            {Array.isArray(emp.workHistory) && emp.workHistory.length > 0 && (
+              <div className="mt-1.5 text-[11px] text-slate-500">History: {emp.workHistory.slice(-3).join(' · ')}</div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 text-xs font-bold">
@@ -526,6 +562,17 @@ export function ManagementModals({
               Fire
             </button>
           </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={state.cash < 600} onClick={() => actions.onGrantBonus(emp.id)} className="clay-btn-gold flex-1 cursor-pointer rounded-xl py-2 text-xs font-extrabold disabled:opacity-50">
+              Bonus ($600)
+            </button>
+            <button type="button" onClick={() => actions.onGrantLeave(emp.id)} className="clay-btn-blue flex-1 cursor-pointer rounded-xl py-2 text-xs font-extrabold">
+              Leave 2 Days
+            </button>
+            <button type="button" disabled={emp.level <= 1} onClick={() => actions.onDemote(emp.id)} className="clay-btn-red flex-1 cursor-pointer rounded-xl py-2 text-xs font-extrabold disabled:opacity-50">
+              Demote
+            </button>
+          </div>
         </div>
       </ClayModal>
     );
@@ -569,6 +616,23 @@ export function ManagementModals({
               </button>
             </div>
           ))}
+          <div className="pt-1">
+            <div className="font-display text-sm font-bold text-[#1e3a8a]">Equipment at this desk</div>
+            {(state.equipment ?? []).filter((eq) => eq.workstationId === ws.id).length === 0 && (
+              <div className="mt-1 text-xs font-bold text-slate-500">None — buy equipment from Expansion → Equipment.</div>
+            )}
+            {(state.equipment ?? []).filter((eq) => eq.workstationId === ws.id).map((eq) => (
+              <div key={eq.id} className="clay-card mt-2 rounded-2xl p-3 text-xs font-bold">
+                <div className="flex justify-between"><span>{eq.name} +{eq.upgradeLevel}{eq.broken ? ' (BROKEN)' : ''}</span><span>{eq.condition.toFixed(0)}% cond · {eq.energyWatts}W</span></div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <button type="button" onClick={() => actions.onRepairEquipment(eq.id)} className="clay-btn-blue cursor-pointer rounded-lg px-2 py-1 text-[11px] font-extrabold">Repair</button>
+                  <button type="button" onClick={() => actions.onUpgradeEquipment(eq.id)} className="clay-btn-green cursor-pointer rounded-lg px-2 py-1 text-[11px] font-extrabold">Upgrade</button>
+                  <button type="button" onClick={() => actions.onReplaceEquipment(eq.id)} className="clay-btn-gold cursor-pointer rounded-lg px-2 py-1 text-[11px] font-extrabold">Replace</button>
+                  <button type="button" onClick={() => actions.onSellEquipment(eq.id)} className="clay-btn-red cursor-pointer rounded-lg px-2 py-1 text-[11px] font-extrabold">Sell</button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </ClayModal>
     );
@@ -809,6 +873,32 @@ export function ManagementModals({
           )}
         </div>
 
+        {(state.managerRequests ?? []).filter((r) => r.status === 'pending' || r.status === 'postponed').length > 0 && (
+          <div className="mb-3 space-y-2">
+            <div className="font-display text-sm font-bold text-[#1e3a8a]">Manager Requests to CEO</div>
+            {(state.managerRequests ?? []).filter((r) => r.status === 'pending' || r.status === 'postponed').map((r) => (
+              <div key={r.id} className="clay-purple-card flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3 text-xs font-bold">
+                <div className="min-w-0">
+                  <div className="text-[#4c1d95]">{r.managerName} · {state.departments[r.departmentId]?.name} · {r.kind} · {formatMoney(r.cost)}{r.status === 'postponed' ? ' (postponed)' : ''}</div>
+                  <div className="text-slate-600">{r.message}</div>
+                </div>
+                <div className="flex gap-1.5">
+                  <button type="button" onClick={() => actions.onRespondManager(r.id, 'approve')} className="clay-btn-green cursor-pointer rounded-lg px-2 py-1 text-[11px] font-extrabold">Approve</button>
+                  <button type="button" onClick={() => actions.onRespondManager(r.id, 'postpone')} className="clay-nav-btn cursor-pointer rounded-lg px-2 py-1 text-[11px] font-extrabold text-[#1e3a8a]">Postpone</button>
+                  <button type="button" onClick={() => actions.onRespondManager(r.id, 'reject')} className="clay-btn-red cursor-pointer rounded-lg px-2 py-1 text-[11px] font-extrabold">Reject</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="mb-3 flex gap-2">
+          <input value={newDeptName} onChange={(e) => setNewDeptName(e.target.value)} placeholder="New department name (e.g. Data Team)" className="min-w-0 flex-1 rounded-xl border-2 border-purple-200 bg-white px-3 py-2 text-xs font-bold text-[#1e3a8a]" />
+          <button type="button" disabled={!newDeptName.trim()} onClick={() => { actions.onCreateDepartment(newDeptName.trim()); setNewDeptName(''); }} className="clay-btn-purple shrink-0 cursor-pointer rounded-xl px-3 py-2 text-xs font-extrabold disabled:opacity-50">
+            + Department
+          </button>
+          <button type="button" onClick={() => actions.onOpenModal('expansion')} className="clay-btn-blue shrink-0 cursor-pointer rounded-xl px-3 py-2 text-xs font-extrabold">Expansion</button>
+        </div>
+
         {ownedBranches.length > 0 && (
           <div className="mb-3 clay-purple-card rounded-2xl p-3">
             <div className="mb-1.5 text-xs font-extrabold text-[#4c1d95]">Owned City Branches</div>
@@ -834,6 +924,9 @@ export function ManagementModals({
                 </div>
                 <div className="text-xs font-bold text-slate-600">
                   Manager: <span className="text-[#1e3a8a]">{mgr?.name ?? 'Unassigned'}</span>
+                </div>
+                <div className="text-[11px] font-bold text-slate-500">
+                  Workload today: {staff.reduce((a, e) => a + e.completedTasksToday, 0)} tasks · Avg prod: {staff.length ? Math.round(staff.reduce((a, e) => a + calculateEmployeeProductivity(state, e), 0) / staff.length) : 0}% · Expenses: {formatCompactMoney(dept.expensesTotal)}
                 </div>
                 <div className="grid grid-cols-3 gap-2 rounded-xl bg-blue-50/80 p-2 text-center text-[11px] font-bold">
                   <div>
@@ -1184,7 +1277,29 @@ export function ManagementModals({
           <span>Investor Cap: {formatCompactMoney(state.investorCapital)}</span>
           <span className={state.liabilities > 0 ? 'text-rose-600' : ''}>Liabilities: {formatCompactMoney(state.liabilities)}</span>
           <span>Dept Overhead: {formatCompactMoney(proj.deptOverhead)}/d</span>
+          <span>Electricity: {formatCompactMoney((proj as any).electricity ?? 0)}/d</span>
+          <span>Equip Maint: {formatCompactMoney((proj as any).maintenance ?? 0)}/d</span>
+          <span>Bank: {formatCompactMoney(state.bank?.balance ?? 0)} · Loans: {formatCompactMoney((state.bank?.loans ?? []).filter((l) => l.status === 'active').reduce((a, l) => a + l.remaining, 0))}</span>
         </div>
+        {(() => {
+          const wk = getFinancialReport(state, 'weekly');
+          const mo = getFinancialReport(state, 'monthly');
+          const pl = getProfitAndLoss(state);
+          return (
+            <div className="clay-card mb-3 rounded-2xl p-3 text-[11px] font-extrabold text-slate-600">
+              <div className="font-display text-sm font-bold text-[#1e3a8a]">Reports (from daily snapshots &amp; ledger)</div>
+              <div className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                <span>Weekly profit: <b className={wk.profit >= 0 ? 'text-[#16a34a]' : 'text-rose-600'}>{formatMoney(wk.profit)}</b></span>
+                <span>Weekly revenue: {formatMoney(wk.revenue)}</span>
+                <span>Monthly profit: <b className={mo.profit >= 0 ? 'text-[#16a34a]' : 'text-rose-600'}>{formatMoney(mo.profit)}</b> ({mo.days}d)</span>
+                <span>P&amp;L (ledger): {formatMoney(pl.profit)}</span>
+              </div>
+              <div className="mt-1 text-slate-500">Payroll {formatMoney(wk.payroll)} · Rent {formatMoney(wk.rent)} · Electricity {formatMoney(wk.electricity)} · Maintenance {formatMoney(wk.maintenance)} (weekly snapshots)</div>
+              <button type="button" onClick={() => actions.onOpenModal('banking')} className="clay-btn-gold mt-2 cursor-pointer rounded-xl px-3 py-1.5 text-[11px] font-extrabold">Open Banking &amp; Loans</button>
+              <button type="button" onClick={() => actions.onOpenModal('infrastructure')} className="clay-btn-blue ml-2 mt-2 cursor-pointer rounded-xl px-3 py-1.5 text-[11px] font-extrabold">Power &amp; Infrastructure</button>
+            </div>
+          );
+        })()}
 
         <div className="space-y-1.5">
           {state.ledger.length === 0 ? (

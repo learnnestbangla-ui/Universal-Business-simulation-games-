@@ -5,6 +5,9 @@ import type {
   CityProperty,
   Department,
   DepartmentId,
+  EquipmentItem,
+  OfficeFloor,
+  OfficeRoom,
   InvestorProposal,
   Mission,
   SpinSlice,
@@ -13,7 +16,7 @@ import type {
 } from './types';
 
 export const SAVE_STORAGE_KEY = 'ube_phase1_save_v1';
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 // Office interior dimensions (single source of truth for 3D scene & A* grid)
 export const OFFICE_BOUNDS = {
@@ -82,6 +85,10 @@ export const STATIC_OBSTACLES: RectObstacle[] = [
   { id: 'sofa_south', minX: 2.9, maxX: 4.7, minZ: 5.5, maxZ: 6.4 },
   { id: 'sofa_north', minX: 2.9, maxX: 4.7, minZ: 2.2, maxZ: 3.0 },
   { id: 'lounge_table', minX: 3.2, maxX: 4.4, minZ: 3.8, maxZ: 4.7 },
+  // Elevator shaft footprint (west-south lobby; employees approach its door at (-9.0, 6.7) from the north)
+  { id: 'elevator_shaft', minX: -10.0, maxX: -9.55, minZ: 6.05, maxZ: 7.45 },
+  // Reception desk near entrance (visitor side stays open at x > -2.2)
+  { id: 'reception_desk', minX: -3.6, maxX: -2.2, minZ: 6.0, maxZ: 6.85 },
   // Manager / CEO office low glass divider (doorway open at x = 4.4..6.4, z = -1.2)
   { id: 'ceo_divider_west', minX: 4.2, maxX: 4.5, minZ: -7.4, maxZ: -2.4 },
   { id: 'ceo_divider_south_r', minX: 6.4, maxX: 9.9, minZ: -1.45, maxZ: -1.15 },
@@ -96,6 +103,11 @@ export const INITIAL_WORKSTATIONS: Workstation[] = [
   { id: 'ws_6', label: 'Ops Desk O1', departmentId: 'operations', isExecutive: false, unlocked: true, deskPos: { x: 0.2, z: 0.4 }, chairPos: { x: 0.2, z: 1.45 }, standPos: { x: 0.2, z: 2.35 }, facingRad: Math.PI, computerLevel: 1, deskLevel: 1, chairLevel: 1, condition: 90, occupantId: null },
   { id: 'ws_7', label: 'Dev Desk A2', departmentId: 'development', isExecutive: false, unlocked: true, deskPos: { x: -5.4, z: 4.3 }, chairPos: { x: -5.4, z: 5.35 }, standPos: { x: -5.4, z: 6.2 }, facingRad: Math.PI, computerLevel: 1, deskLevel: 1, chairLevel: 1, condition: 100, occupantId: null },
   { id: 'ws_8', label: 'Sales Desk S2', departmentId: 'sales', isExecutive: false, unlocked: true, deskPos: { x: -2.6, z: 4.3 }, chairPos: { x: -2.6, z: 5.35 }, standPos: { x: -2.6, z: 6.2 }, facingRad: Math.PI, computerLevel: 1, deskLevel: 1, chairLevel: 1, condition: 100, occupantId: null },
+  { id: 'ws_11', label: 'Floor2 Desk R1', departmentId: 'rnd', isExecutive: false, unlocked: false, floorId: 'floor_2', deskPos: { x: 2.6, z: 0.4 }, chairPos: { x: 2.6, z: 1.45 }, standPos: { x: 2.6, z: 2.35 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
+  { id: 'ws_12', label: 'Floor2 Desk I1', departmentId: 'it', isExecutive: false, unlocked: false, floorId: 'floor_2', deskPos: { x: 0.2, z: -6.0 }, chairPos: { x: 0.2, z: -4.95 }, standPos: { x: 0.2, z: -4.05 }, facingRad: Math.PI, computerLevel: 3, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
+  { id: 'ws_13', label: 'Executive Desk E3', departmentId: 'management', isExecutive: true, unlocked: false, floorId: 'floor_3', deskPos: { x: 5.4, z: -3.6 }, chairPos: { x: 5.4, z: -2.55 }, standPos: { x: 5.4, z: -1.65 }, facingRad: Math.PI, computerLevel: 3, deskLevel: 3, chairLevel: 3, condition: 100, occupantId: null },
+  { id: 'ws_14', label: 'Support Desk S3', departmentId: 'support', isExecutive: false, unlocked: false, floorId: 'floor_3', deskPos: { x: -5.4, z: -3.6 }, chairPos: { x: -5.4, z: -2.55 }, standPos: { x: -5.4, z: -1.65 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
+  { id: 'ws_15', label: 'Marketing Desk M3', departmentId: 'marketing', isExecutive: false, unlocked: false, floorId: 'floor_3', deskPos: { x: 0.2, z: 4.3 }, chairPos: { x: 0.2, z: 5.35 }, standPos: { x: 0.2, z: 6.2 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
   // Expansion desks unlocked when Floor Expansion is purchased!
   { id: 'ws_9', label: 'Growth Desk G1', departmentId: 'marketing', isExecutive: false, unlocked: false, deskPos: { x: 2.6, z: -2.2 }, chairPos: { x: 2.6, z: -1.15 }, standPos: { x: 2.6, z: -0.25 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
   { id: 'ws_10', label: 'Tech Desk T2', departmentId: 'development', isExecutive: false, unlocked: false, deskPos: { x: 0.2, z: 4.3 }, chairPos: { x: 0.2, z: 5.35 }, standPos: { x: 0.2, z: 6.2 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
@@ -110,6 +122,9 @@ export const INITIAL_DEPARTMENTS: Record<DepartmentId, Department> = {
   sales: { id: 'sales', name: 'Sales', color: '#f59e0b', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.1, budgetPct: 100 },
   hr: { id: 'hr', name: 'Human Resources', color: '#06b6d4', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.06, budgetPct: 100 },
   operations: { id: 'operations', name: 'Operations', color: '#f97316', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.08, budgetPct: 100 },
+  it: { id: 'it', name: 'IT & Infrastructure', color: '#0ea5e9', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.09, budgetPct: 100, kind: 'it', description: 'Servers, networks and staff devices.' },
+  rnd: { id: 'rnd', name: 'Research & Development', color: '#8b5cf6', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.07, budgetPct: 100, kind: 'rnd', description: 'Product research and innovation sprints.' },
+  support: { id: 'support', name: 'Customer Support', color: '#14b8a6', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.06, budgetPct: 100, kind: 'support', description: 'Client care, tickets and retention.' },
 };
 
 export const INITIAL_CITY_PROPERTIES: CityProperty[] = [
@@ -219,12 +234,16 @@ export const INITIAL_CITY_PROPERTIES: CityProperty[] = [
 ];
 
 export const CONTRACT_POOL: Omit<BusinessContract, 'id' | 'tasksCompleted' | 'deadlineDay' | 'status'>[] = [
-  { clientName: 'NovaTech Labs', title: 'Mobile Dashboard Launch', departmentId: 'development', tasksRequired: 4, rewardCash: 6500, penaltyCash: 1200, durationDays: 2, recurring: false },
-  { clientName: 'BrightCart Co.', title: 'Holiday Ad Campaign', departmentId: 'marketing', tasksRequired: 3, rewardCash: 4800, penaltyCash: 900, durationDays: 2, recurring: true },
-  { clientName: 'Summit Freight', title: 'Quarterly Audit Pack', departmentId: 'finance', tasksRequired: 4, rewardCash: 7200, penaltyCash: 1500, durationDays: 3, recurring: false },
-  { clientName: 'Metro Retail Group', title: 'Enterprise Sales Rollout', departmentId: 'sales', tasksRequired: 5, rewardCash: 9200, penaltyCash: 1800, durationDays: 3, recurring: true },
-  { clientName: 'Skyline Builders', title: 'Operations Streamline', departmentId: 'operations', tasksRequired: 3, rewardCash: 5100, penaltyCash: 1000, durationDays: 2, recurring: false },
-  { clientName: 'ClearPath Health', title: 'Hiring & Policy Overhaul', departmentId: 'hr', tasksRequired: 3, rewardCash: 4400, penaltyCash: 800, durationDays: 2, recurring: false },
+  { clientName: 'NovaTech Labs', title: 'Mobile Dashboard Launch', departmentId: 'development', tasksRequired: 4, rewardCash: 6500, penaltyCash: 1200, durationDays: 2, recurring: false, category: 'Corporate', difficulty: 'Normal', requiredEmployees: 1, requiredDepartments: ['development'] },
+  { clientName: 'BrightCart Co.', title: 'Holiday Ad Campaign', departmentId: 'marketing', tasksRequired: 3, rewardCash: 4800, penaltyCash: 900, durationDays: 2, recurring: true, category: 'Marketing', difficulty: 'Easy', requiredEmployees: 1, requiredDepartments: ['marketing'] },
+  { clientName: 'Summit Freight', title: 'Quarterly Audit Pack', departmentId: 'finance', tasksRequired: 4, rewardCash: 7200, penaltyCash: 1500, durationDays: 3, recurring: false, category: 'Corporate', difficulty: 'Normal', requiredEmployees: 1, requiredDepartments: ['finance'] },
+  { clientName: 'Metro Retail Group', title: 'Enterprise Sales Rollout', departmentId: 'sales', tasksRequired: 5, rewardCash: 9200, penaltyCash: 1800, durationDays: 3, recurring: true, category: 'Long-term', difficulty: 'Hard', requiredEmployees: 2, requiredDepartments: ['sales'] },
+  { clientName: 'Skyline Builders', title: 'Operations Streamline', departmentId: 'operations', tasksRequired: 3, rewardCash: 5100, penaltyCash: 1000, durationDays: 2, recurring: false, category: 'Small Business', difficulty: 'Easy', requiredEmployees: 1, requiredDepartments: ['operations'] },
+  { clientName: 'ClearPath Health', title: 'Hiring & Policy Overhaul', departmentId: 'hr', tasksRequired: 3, rewardCash: 4400, penaltyCash: 800, durationDays: 2, recurring: false, category: 'Small Business', difficulty: 'Normal', requiredEmployees: 1, requiredDepartments: ['hr'] },
+  { clientName: 'CloudNine Systems', title: 'Network Migration Sprint', departmentId: 'it', tasksRequired: 4, rewardCash: 9800, penaltyCash: 2000, durationDays: 3, recurring: false, category: 'IT', difficulty: 'Hard', requiredEmployees: 1, requiredDepartments: ['it'] },
+  { clientName: 'BioLab Ventures', title: 'Applied Research Study', departmentId: 'rnd', tasksRequired: 5, rewardCash: 12500, penaltyCash: 2600, durationDays: 4, recurring: false, category: 'Research', difficulty: 'Hard', requiredEmployees: 1, requiredDepartments: ['rnd'] },
+  { clientName: 'HelpDesk Global', title: 'Support Queue Clearance', departmentId: 'support', tasksRequired: 3, rewardCash: 5600, penaltyCash: 1100, durationDays: 2, recurring: true, category: 'Small Business', difficulty: 'Emergency', requiredEmployees: 1, requiredDepartments: ['support'] },
+  { clientName: 'RapidFix Retail', title: 'Emergency POS Recovery', departmentId: 'it', tasksRequired: 2, rewardCash: 4200, penaltyCash: 1500, durationDays: 1, recurring: false, category: 'Emergency', difficulty: 'Emergency', requiredEmployees: 1, requiredDepartments: ['it', 'support'] },
 ];
 
 export const LUCKY_SPIN_SLICES: SpinSlice[] = [
@@ -255,6 +274,9 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
   { type: 'sales_pitch', title: 'Client Enterprise Pitch', departmentId: 'sales', requiredSkill: 35, durationSec: 8, baseRevenue: 880 },
   { type: 'hr_review', title: 'Talent Onboarding Pack', departmentId: 'hr', requiredSkill: 30, durationSec: 9, baseRevenue: 700 },
   { type: 'ops_audit', title: 'Workflow Quality Audit', departmentId: 'operations', requiredSkill: 32, durationSec: 9, baseRevenue: 760 },
+  { type: 'it_support_ticket', title: 'IT Support & Network Fix', departmentId: 'it', requiredSkill: 38, durationSec: 9, baseRevenue: 880 },
+  { type: 'research_sprint', title: 'R&D Prototype Sprint', departmentId: 'rnd', requiredSkill: 48, durationSec: 12, baseRevenue: 1240 },
+  { type: 'customer_ticket', title: 'Customer Case Resolution', departmentId: 'support', requiredSkill: 30, durationSec: 8, baseRevenue: 720 },
 ];
 
 export const CHARACTER_APPEARANCES: CharacterAppearance[] = [
@@ -363,3 +385,66 @@ export const SPIN_DIAMOND_COST = 20;
 export const MAX_UPGRADE_LEVEL = 5;
 export const MAINTENANCE_PER_HOUR = 95;
 export const BASE_DAILY_OFFICE_RENT = 2200;
+
+// ---------- Phase 02: Rooms, Floors, Equipment, Recruitment ----------
+export const INITIAL_FLOORS: OfficeFloor[] = [
+  { id: 'floor_1', name: 'Ground Floor — Main Office', level: 1, unlocked: true, unlockCost: 0, description: 'HQ floor with reception, workstations and amenities.' },
+  { id: 'floor_2', name: 'Floor 2 — Expansion Wing', level: 2, unlocked: false, unlockCost: FLOOR_EXPANSION_COST, description: 'Expansion wing: 2 extra desks (R&D / IT) linked by the office corridor.' },
+  { id: 'floor_3', name: 'Floor 3 — Executive Deck', level: 3, unlocked: false, unlockCost: 90000, description: 'Executive deck: unlocks boardroom, larger rent and valuation prestige.' },
+];
+
+export const INITIAL_ROOMS: OfficeRoom[] = [
+  { id: 'room_entrance', name: 'Entrance & Reception', kind: 'entrance', floorId: 'floor_1', point: { x: 0, z: 6.4 }, unlocked: true, level: 1, decorationLevel: 1, zone: 'public', description: 'Staff arrivals, visitors and daily start point. Reception upgrades greet clients.', unlockCost: 0, renovateCost: 4000 },
+  { id: 'room_meeting', name: 'Meeting Room', kind: 'meeting', floorId: 'floor_1', point: { x: -7.6, z: 5.5 }, unlocked: true, level: 1, decorationLevel: 1, zone: 'work', description: 'Team syncs and manager meetings happen here; restores social need.', unlockCost: 0, renovateCost: 5200 },
+  { id: 'room_executive', name: 'Executive Office', kind: 'executive', floorId: 'floor_1', point: { x: 7.0, z: -2.8 }, unlocked: true, level: 1, decorationLevel: 1, zone: 'executive', description: 'CEO / manager office. Management hires and promotions work from here.', unlockCost: 0, renovateCost: 7000 },
+  { id: 'room_lounge', name: 'Employee Lounge', kind: 'lounge', floorId: 'floor_1', point: { x: 2.6, z: 4.1 }, unlocked: true, level: 1, decorationLevel: 1, zone: 'social', description: 'Sofas for breaks and chats; reduces stress and restores recreation.', unlockCost: 0, renovateCost: 4200 },
+  { id: 'room_kitchen', name: 'Kitchen & Coffee Bar', kind: 'kitchen', floorId: 'floor_1', point: { x: -7.4, z: -2.0 }, unlocked: true, level: 1, decorationLevel: 1, zone: 'amenity', description: 'Coffee, water and lunch. Restores energy, thirst and hunger.', unlockCost: 0, renovateCost: 3800 },
+  { id: 'room_restroom', name: 'Restrooms', kind: 'restroom', floorId: 'floor_1', point: { x: 7.4, z: 4.6 }, unlocked: true, level: 1, decorationLevel: 1, zone: 'amenity', description: 'Restroom breaks restore bladder and hygiene needs.', unlockCost: 0, renovateCost: 3600 },
+  { id: 'room_server', name: 'Server Room', kind: 'server', floorId: 'floor_1', point: { x: 2.2, z: -5.8 }, unlocked: true, level: 1, decorationLevel: 0, zone: 'operations', description: 'Powers the office network. Higher level cuts outage cost and downtime.', unlockCost: 0, renovateCost: 6500 },
+  { id: 'room_corridor', name: 'Main Corridor', kind: 'corridor', floorId: 'floor_1', point: { x: 0, z: 3.4 }, unlocked: true, level: 1, decorationLevel: 1, zone: 'circulation', description: 'Links entrance, lobby and every room/floor so staff can navigate.', unlockCost: 0, renovateCost: 5000 },
+  { id: 'room_storage', name: 'Storage Room', kind: 'storage', floorId: 'floor_1', point: { x: -8.2, z: 3.1 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'operations', description: 'Stores spare equipment; cuts daily maintenance cost by 20%.', unlockCost: 8000, renovateCost: 3000 },
+  { id: 'room_rnd', name: 'R&D Lab', kind: 'rnd', floorId: 'floor_2', point: { x: 2.6, z: 0.4 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'work', description: 'Research lab for the R&D department; boosts R&D contract progress.', unlockCost: 18000, renovateCost: 8000 },
+  { id: 'room_reception_wing', name: 'Client Reception Wing', kind: 'reception', floorId: 'floor_3', point: { x: 0.2, z: 6.2 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'public', description: 'Premium client waiting area on Floor 3; +happiness and valuation.', unlockCost: 12000, renovateCost: 5500 },
+  { id: 'room_boardroom', name: 'Executive Boardroom', kind: 'meeting', floorId: 'floor_3', point: { x: 5.4, z: -3.6 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'executive', description: 'Floor 3 boardroom with executive desks; management syncs ride the elevator up.', unlockCost: 20000, renovateCost: 9000 },
+  { id: 'room_support_hub', name: 'Customer Support Hub', kind: 'work', floorId: 'floor_3', point: { x: -5.4, z: -3.6 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'work', description: 'Floor 3 support desk wing for the Customer Support department.', unlockCost: 10000, renovateCost: 5000 },
+  { id: 'room_server2', name: 'Floor 2 IT Workshop', kind: 'server', floorId: 'floor_2', point: { x: 0.2, z: -4.05 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'operations', description: 'IT workshop beside the Floor 2 IT desk; boosts IT work output.', unlockCost: 9000, renovateCost: 6000 },
+];
+
+export interface EquipmentTemplate { category: string; name: string; quality: number; energyWatts: number; productivityBonus: number; comfortBonus: number; purchaseCost: number; maintenancePerDay: number; }
+export const EQUIPMENT_CATALOG: EquipmentTemplate[] = [
+  { category: 'computer', name: 'Standard PC', quality: 40, energyWatts: 180, productivityBonus: 0.03, comfortBonus: 0, purchaseCost: 1600, maintenancePerDay: 12 },
+  { category: 'computer', name: 'Pro Workstation PC', quality: 65, energyWatts: 260, productivityBonus: 0.09, comfortBonus: 0.02, purchaseCost: 3200, maintenancePerDay: 22 },
+  { category: 'computer', name: 'Ultra Dual-Monitor Rig', quality: 90, energyWatts: 340, productivityBonus: 0.16, comfortBonus: 0.04, purchaseCost: 5600, maintenancePerDay: 36 },
+  { category: 'desk', name: 'Employee Desk', quality: 45, energyWatts: 0, productivityBonus: 0.02, comfortBonus: 0.03, purchaseCost: 1100, maintenancePerDay: 6 },
+  { category: 'desk', name: 'Executive Desk', quality: 85, energyWatts: 0, productivityBonus: 0.07, comfortBonus: 0.08, purchaseCost: 3800, maintenancePerDay: 18 },
+  { category: 'chair', name: 'Premium Chair', quality: 55, energyWatts: 0, productivityBonus: 0.02, comfortBonus: 0.06, purchaseCost: 950, maintenancePerDay: 5 },
+  { category: 'chair', name: 'Ergonomic Pro Chair', quality: 88, energyWatts: 0, productivityBonus: 0.05, comfortBonus: 0.14, purchaseCost: 2400, maintenancePerDay: 10 },
+  { category: 'printer', name: 'Office Printer', quality: 60, energyWatts: 90, productivityBonus: 0.04, comfortBonus: 0, purchaseCost: 2200, maintenancePerDay: 16 },
+  { category: 'network', name: 'Network Rack & Switch', quality: 75, energyWatts: 220, productivityBonus: 0.08, comfortBonus: 0, purchaseCost: 4200, maintenancePerDay: 28 },
+  { category: 'meeting', name: 'Meeting Table & Screen', quality: 70, energyWatts: 120, productivityBonus: 0.05, comfortBonus: 0.03, purchaseCost: 3400, maintenancePerDay: 14 },
+  { category: 'sofa', name: 'Lounge Sofa Set', quality: 65, energyWatts: 0, productivityBonus: 0, comfortBonus: 0.12, purchaseCost: 2600, maintenancePerDay: 8 },
+  { category: 'coffee', name: 'Espresso Coffee Machine', quality: 70, energyWatts: 150, productivityBonus: 0.02, comfortBonus: 0.08, purchaseCost: 2900, maintenancePerDay: 20 },
+  { category: 'fridge', name: 'Office Refrigerator', quality: 60, energyWatts: 140, productivityBonus: 0, comfortBonus: 0.07, purchaseCost: 1800, maintenancePerDay: 12 },
+  { category: 'water', name: 'Water Dispenser', quality: 55, energyWatts: 60, productivityBonus: 0, comfortBonus: 0.05, purchaseCost: 900, maintenancePerDay: 7 },
+  { category: 'decor', name: 'Designer Plant & Art Set', quality: 80, energyWatts: 10, productivityBonus: 0.03, comfortBonus: 0.10, purchaseCost: 1500, maintenancePerDay: 6 },
+  { category: 'lighting', name: 'Smart LED Lighting', quality: 72, energyWatts: 80, productivityBonus: 0.04, comfortBonus: 0.04, purchaseCost: 1700, maintenancePerDay: 9 },
+  { category: 'ac', name: 'Air Conditioning Unit', quality: 68, energyWatts: 600, productivityBonus: 0.03, comfortBonus: 0.11, purchaseCost: 4800, maintenancePerDay: 30 },
+];
+
+export const FLOOR_HEIGHT = 3.4;
+export const ELEVATOR_POINT = { x: -9.0, z: 6.7 };
+export function floorHeightFor(floorId?: string | null): number {
+  if (floorId === 'floor_2') return FLOOR_HEIGHT;
+  if (floorId === 'floor_3') return FLOOR_HEIGHT * 2;
+  return 0;
+}
+export function floorIndexFor(floorId?: string | null): number {
+  if (floorId === 'floor_2') return 1;
+  if (floorId === 'floor_3') return 2;
+  return 0;
+}
+export const ELECTRICITY_RATE_PER_KWH = 0.22;
+export const GENERATOR_COST = 15000;
+export const LOAN_DAILY_RATE = 0.002;
+export const OFFICE_HOLIDAYS: number[] = [14, 28];
+export const BONUS_AMOUNT = 600;

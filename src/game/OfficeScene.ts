@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { floorHeightFor } from './config';
 import {
   applyWorkstationUpgradeVisuals,
   buildCharacterModel,
   buildOfficeEnvironment,
+  buildUpperFloorEnvironment,
   buildWorkstationModel,
   type CharacterRig,
   type PlantSet,
@@ -40,7 +42,7 @@ export interface OfficeSceneCallbacks {
   onSelectEmployee: (employeeId: string) => void;
   onSelectWorkstation: (workstationId: string) => void;
   onBubblesUpdate: (bubbles: ProjectedBubble[], gains: FloatingGain[]) => void;
-  onTickSimulation: (dt: number) => Array<{ revenue: number; x: number; z: number }>;
+  onTickSimulation: (dt: number) => Array<{ revenue: number; x: number; z: number; y?: number }>;
   getState: () => GameState;
   getScreenMode: () => 'title' | 'playing' | 'paused';
   getSelection: () => { type: 'employee' | 'workstation' | null; id: string | null };
@@ -82,6 +84,9 @@ export class OfficeSceneController {
   private hemiLight: THREE.HemisphereLight;
   private nightFillLight: THREE.PointLight;
   private plantSet: PlantSet;
+  private envGroup!: THREE.Group;
+  private upperFloor2!: THREE.Group;
+  private upperFloor3!: THREE.Group;
   private shadowTex: THREE.CanvasTexture;
   private monitorTextures: THREE.CanvasTexture[];
 
@@ -202,7 +207,15 @@ export class OfficeSceneController {
     // Build office environment
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const env = buildOfficeEnvironment(maxAniso);
+    this.envGroup = env.group;
     this.scene.add(env.group);
+    const upper2 = buildUpperFloorEnvironment(2, maxAniso);
+    const upper3 = buildUpperFloorEnvironment(3, maxAniso);
+    this.upperFloor2 = upper2.group; this.upperFloor2.position.y = floorHeightFor('floor_2');
+    this.upperFloor3 = upper3.group; this.upperFloor3.position.y = floorHeightFor('floor_3');
+    this.scene.add(this.upperFloor2, this.upperFloor3);
+    env.plantSet.serverLedMats.push(...upper2.serverLedMats, ...upper3.serverLedMats);
+    env.plantSet.floorGroups = { floor_1: env.group, floor_2: this.upperFloor2, floor_3: this.upperFloor3 };
     this.plantSet = env.plantSet;
     this.monitorTextures = env.monitorTextures;
     this.shadowTex = env.shadowTex;
@@ -322,12 +335,15 @@ export class OfficeSceneController {
     this.panTarget.x = Math.max(-9, Math.min(9, this.panTarget.x));
     this.panTarget.z = Math.max(-7, Math.min(7, this.panTarget.z));
 
+    const stateNow = this.cb.getState();
+    const desiredY = floorHeightFor(stateNow.viewFloorId ?? 'floor_1');
+    this.panTarget.y = desiredY;
     const k = 1 - Math.exp(-9 * Math.max(dt, 0.001));
     this.curPan.lerp(this.panTarget, k);
     this.zoom = THREE.MathUtils.lerp(this.zoom, this.targetZoom, k);
     this.updateCameraProjection();
 
-    this.camera.position.set(this.curPan.x + 17.5, 16.5, this.curPan.z + 18.5);
+    this.camera.position.set(this.curPan.x + 17.5, 16.5 + this.curPan.y, this.curPan.z + 18.5);
     this.camera.lookAt(this.curPan.x, this.curPan.y, this.curPan.z);
   }
 
@@ -396,19 +412,27 @@ export class OfficeSceneController {
 
   private syncEntities(state: GameState) {
     // Workstations
+    const viewedFloor = state.viewFloorId ?? 'floor_1';
+    if (this.envGroup) {
+      this.envGroup.visible = viewedFloor === 'floor_1';
+      if (this.upperFloor2) this.upperFloor2.visible = viewedFloor === 'floor_2';
+      if (this.upperFloor3) this.upperFloor3.visible = viewedFloor === 'floor_3';
+    }
     state.workstations.forEach((ws, idx) => {
       let rig = this.wsRigs.get(ws.id);
       if (!rig) {
+        const deptTexIdx: Record<string, number> = { development: 1, it: 1, finance: 0, management: 0, sales: 0, marketing: 2, rnd: 2, hr: 3, operations: 3, support: 3 };
         rig = buildWorkstationModel(
           ws,
-          this.monitorTextures[idx % this.monitorTextures.length],
+          this.monitorTextures[(deptTexIdx[ws.departmentId] ?? idx) % this.monitorTextures.length],
           this.renderer.capabilities.getMaxAnisotropy()
         );
         this.wsRigs.set(ws.id, rig);
         this.scene.add(rig.root);
         this.pickables.push(rig.hitBox);
       }
-      rig.root.visible = ws.unlocked;
+      rig.root.visible = ws.unlocked && (ws.floorId ?? 'floor_1') === viewedFloor;
+      rig.root.position.y = floorHeightFor(ws.floorId ?? 'floor_1');
       rig.hitBox.visible = false;
       rig.hitBox.userData.unlocked = ws.unlocked;
       applyWorkstationUpgradeVisuals(rig, ws);
@@ -445,7 +469,7 @@ export class OfficeSceneController {
     }
   }
 
-  private updateDayNightLighting(hour: number) {
+  private updateDayNightLighting(hour: number, outageDim = false) {
     // Smooth lighting transitions across Morning / Day / Sunset / Night
     let nightFactor = 0;
     let sunsetFactor = 0;
@@ -469,9 +493,9 @@ export class OfficeSceneController {
     _curSun.copy(_sunDay).lerp(_sunNight, nightFactor);
     if (sunsetFactor > 0.01) _curSun.lerp(_sunSunset, sunsetFactor * 0.75);
     this.sunLight.color.copy(_curSun);
-    this.sunLight.intensity = THREE.MathUtils.lerp(1.25, 0.22, nightFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.85, 0.2, nightFactor);
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.72, 0.16, nightFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(1.25, 0.22, nightFactor) * (outageDim ? 0.35 : 1);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.85, 0.2, nightFactor) * (outageDim ? 0.4 : 1);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.72, 0.16, nightFactor) * (outageDim ? 0.4 : 1);
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.02, 0.78, nightFactor);
     this.nightFillLight.intensity = THREE.MathUtils.lerp(0.0, 2.8, nightFactor);
 
@@ -490,11 +514,19 @@ export class OfficeSceneController {
       const rig = this.empRigs.get(emp.id);
       if (!rig) continue;
 
-      rig.root.visible = emp.state !== 'off_duty';
-      rig.root.position.set(emp.position2D.x, 0, emp.position2D.z);
+      const viewedFloor = state.viewFloorId ?? 'floor_1';
+      const empFloor = emp.floorId ?? 'floor_1';
+      const inElevator = emp.state === 'using_elevator';
+      let baseY = floorHeightFor(empFloor);
+      if (inElevator && emp.elevatorFromFloorId && emp.elevatorToFloorId) {
+        baseY = THREE.MathUtils.lerp(floorHeightFor(emp.elevatorFromFloorId), floorHeightFor(emp.elevatorToFloorId), emp.rideProgress ?? 0);
+      }
+      rig.root.visible = emp.state !== 'off_duty' && (empFloor === viewedFloor || inElevator);
+      rig.root.position.set(emp.position2D.x, baseY, emp.position2D.z);
       rig.root.rotation.y = emp.facingRad;
       rig.selectRing.visible = sel.type === 'employee' && sel.id === emp.id;
-      rig.coffeeCup.visible = emp.state === 'drinking_coffee';
+      rig.coffeeCup.visible = emp.state === 'drinking_coffee' || emp.state === 'drinking_water' || emp.state === 'eating';
+      rig.armL.rotation.z = 0; rig.armR.rotation.z = 0;
 
       if (emp.seated || emp.state === 'working' || emp.state === 'thinking') {
         rig.bodyGroup.position.y = -0.06;
@@ -536,6 +568,37 @@ export class OfficeSceneController {
         rig.armL.rotation.x = -0.55 + Math.sin(nowSec * 6) * 0.25;
         rig.armR.rotation.x = -0.45 + Math.cos(nowSec * 5) * 0.28;
         rig.headGroup.rotation.y = Math.sin(nowSec * 3.2) * 0.18;
+      } else if (emp.state === 'using_elevator') {
+        rig.bodyGroup.position.y = 0;
+        rig.legL.rotation.x = 0; rig.legR.rotation.x = 0;
+        rig.armL.rotation.x = -0.08; rig.armR.rotation.x = -0.08;
+        rig.headGroup.rotation.x = -0.18;
+        rig.headGroup.rotation.y = Math.sin(nowSec * 1.2 + emp.walkPhase) * 0.12;
+      } else if (emp.state === 'drinking_water') {
+        rig.bodyGroup.position.y = 0;
+        rig.legL.rotation.x = 0; rig.legR.rotation.x = 0;
+        rig.armL.rotation.x = -0.12;
+        rig.armR.rotation.x = -1.5 + Math.sin(nowSec * 2.4) * 0.18;
+        rig.headGroup.rotation.x = -0.2;
+      } else if (emp.state === 'eating') {
+        rig.bodyGroup.position.y = Math.sin(nowSec * 3 + emp.walkPhase) * 0.02;
+        rig.legL.rotation.x = 0; rig.legR.rotation.x = 0;
+        rig.armL.rotation.x = -0.7 + Math.sin(nowSec * 2.6) * 0.12;
+        rig.armR.rotation.x = -1.25 + Math.sin(nowSec * 2.6 + 1) * 0.3;
+        rig.headGroup.rotation.x = 0.12 + Math.sin(nowSec * 2.6) * 0.08;
+      } else if (emp.state === 'relaxing') {
+        rig.bodyGroup.position.y = 0;
+        rig.legL.rotation.x = 0.12; rig.legR.rotation.x = -0.08;
+        rig.armL.rotation.x = -0.75; rig.armR.rotation.x = -0.75;
+        rig.armL.rotation.z = 0.55; rig.armR.rotation.z = -0.55;
+        rig.headGroup.rotation.z = 0.12;
+        rig.headGroup.rotation.x = -0.06;
+      } else if (emp.state === 'checking_phone') {
+        rig.bodyGroup.position.y = 0;
+        rig.legL.rotation.x = 0; rig.legR.rotation.x = 0;
+        rig.armL.rotation.x = -0.15;
+        rig.armR.rotation.x = -1.05; rig.armR.rotation.z = -0.25;
+        rig.headGroup.rotation.x = 0.38;
       } else {
         rig.bodyGroup.position.y = Math.sin(nowSec * 2 + emp.walkPhase) * 0.015;
         rig.legL.rotation.x = 0;
@@ -575,8 +638,9 @@ export class OfficeSceneController {
     const padX = isNarrow ? 96 : 48;
 
     // Cap visible bubbles to avoid clutter (selected / request / complaint first!)
+    const viewedFloorB = state.viewFloorId ?? 'floor_1';
     const candidates = state.employees
-      .filter((e) => e.state !== 'off_duty' && e.bubble)
+      .filter((e) => e.state !== 'off_duty' && e.bubble && ((e.floorId ?? 'floor_1') === viewedFloorB || e.state === 'using_elevator'))
       .sort((a, b) => {
         const prio = (e: typeof a) =>
           (sel.type === 'employee' && sel.id === e.id ? 10 : 0) +
@@ -586,7 +650,7 @@ export class OfficeSceneController {
       .slice(0, maxBubbles);
 
     for (const emp of candidates) {
-      _projVec.set(emp.position2D.x, 1.98, emp.position2D.z);
+      _projVec.set(emp.position2D.x, 1.98 + floorHeightFor(emp.floorId ?? 'floor_1'), emp.position2D.z);
       _projVec.project(this.camera);
       if (_projVec.z < -1 || _projVec.z > 1) continue;
       const sx = ((_projVec.x + 1) / 2) * this.width;
@@ -656,7 +720,7 @@ export class OfficeSceneController {
     });
 
     // 3. Server room blinking LEDs (red/amber alarm pulse during server_outage event!)
-    const outage = state.activeEvents.some((e) => !e.resolved && e.kind === 'server_outage');
+    const outage = state.activeEvents.some((e) => !e.resolved && e.kind === 'server_outage') || Boolean(state.infrastructure?.active);
     this.plantSet.serverLedMats.forEach((mat, idx) => {
       const pulse = 0.5 + 0.5 * Math.sin(nowSec * (outage ? 10 : 3.2) + idx * 1.4);
       if (outage) {
@@ -692,7 +756,7 @@ export class OfficeSceneController {
       for (const g of gains) {
         this.gains3D.push({
           id: this.nextGainId++,
-          pos: new THREE.Vector3(g.x, 1.55, g.z),
+          pos: new THREE.Vector3(g.x, (g as any).y ?? 1.55, g.z),
           vy: 0.9,
           life: 0,
           maxLife: 1.5,
@@ -704,7 +768,7 @@ export class OfficeSceneController {
     const state = this.cb.getState();
     this.syncEntities(state);
     this.updateCameraTransform(dt);
-    this.updateDayNightLighting(state.clock.hour);
+    this.updateDayNightLighting(state.clock.hour, Boolean(state.infrastructure?.active && !state.infrastructure.generatorOwned));
     this.animateEnvironment(state, now / 1000, dt);
     this.animateCharacters(state, now / 1000);
     this.broadcastBubbles(state, dt);

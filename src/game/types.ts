@@ -19,6 +19,10 @@ export type ModalId =
   | 'about'
   | 'events'
   | 'city_map'
+  | 'expansion'
+  | 'recruitment'
+  | 'banking'
+  | 'infrastructure'
   | 'offline_report'
   | 'level_up'
   | 'save_confirm'
@@ -32,7 +36,11 @@ export type DepartmentId =
   | 'hr'
   | 'development'
   | 'sales'
-  | 'operations';
+  | 'operations'
+  | 'it'
+  | 'rnd'
+  | 'support'
+  | (string & {});
 
 export type EmployeeState =
   | 'entering_office'
@@ -42,6 +50,7 @@ export type EmployeeState =
   | 'working'
   | 'thinking'
   | 'taking_break'
+  | 'using_elevator'
   | 'drinking_coffee'
   | 'eating'
   | 'using_restroom'
@@ -51,6 +60,9 @@ export type EmployeeState =
   | 'requesting_assistance'
   | 'complaining'
   | 'meeting_manager'
+  | 'drinking_water'
+  | 'relaxing'
+  | 'on_leave'
   | 'leaving_office'
   | 'going_home'
   | 'off_duty';
@@ -83,6 +95,9 @@ export type TaskType =
   | 'sales_pitch'
   | 'hr_review'
   | 'ops_audit'
+  | 'it_support_ticket'
+  | 'research_sprint'
+  | 'customer_ticket'
   | 'strategy_deck';
 
 export interface WorkTask {
@@ -103,7 +118,137 @@ export interface EmployeeNeeds {
   bladder: number;
   social: number;
   stress: number;
+  thirst?: number;
+  comfort?: number;
+  hygiene?: number;
+  recreation?: number;
 }
+
+export type EmployeeTier = 'Junior' | 'Regular' | 'Senior' | 'Specialist' | 'Team Leader' | 'Department Manager' | 'Executive';
+export type ShiftPattern = 'standard' | 'morning' | 'evening' | 'weekend' | 'flex';
+
+export interface CandidateProfile {
+  id: string;
+  name: string;
+  age: number;
+  role: string;
+  departmentId: DepartmentId;
+  tier: EmployeeTier;
+  experienceYears: number;
+  skill: number;
+  skills: Record<string, number>;
+  education: string;
+  salaryExpectation: number;
+  hireCost: number;
+  personality: string;
+  potential: number; // 0..100
+  happiness: number;
+  workEthic: number;
+  appearance: CharacterAppearance;
+  availableUntilDay: number;
+  status: 'available' | 'hired' | 'expired';
+  strengths: string[];
+  weaknesses: string[];
+}
+
+export interface EquipmentItem {
+  id: string;
+  name: string;
+  category: string;
+  workstationId: string | null;
+  roomId: string | null;
+  quality: number; // 1..100
+  condition: number; // 0..100
+  upgradeLevel: number;
+  energyWatts: number;
+  productivityBonus: number; // ratio e.g. 0.12
+  comfortBonus: number;
+  purchaseCost: number;
+  maintenancePerDay: number;
+  broken: boolean;
+}
+
+export type RoomKind = 'entrance' | 'reception' | 'meeting' | 'executive' | 'lounge' | 'kitchen' | 'restroom' | 'server' | 'storage' | 'rnd' | 'work' | 'corridor';
+
+export interface OfficeRoom {
+  id: string;
+  name: string;
+  kind: RoomKind;
+  floorId: string;
+  point: Vec2;
+  unlocked: boolean;
+  level: number;
+  decorationLevel: number;
+  zone: string;
+  description: string;
+  unlockCost: number;
+  renovateCost: number;
+}
+
+export interface OfficeFloor {
+  id: string;
+  name: string;
+  level: number;
+  unlocked: boolean;
+  unlockCost: number;
+  description: string;
+}
+
+export interface BankLoan {
+  id: string;
+  principal: number;
+  remaining: number;
+  dailyRate: number;
+  startDay: number;
+  status: 'active' | 'paid';
+}
+
+export interface BankAccount {
+  balance: number;
+  loans: BankLoan[];
+  totalInterestPaid: number;
+}
+
+export type OutageKind = 'power_outage' | 'server_failure' | 'network_failure' | 'computer_breakdown' | 'none';
+
+export interface InfrastructureState {
+  outageKind: OutageKind;
+  active: boolean;
+  workstationId: string | null;
+  startedDay: number;
+  repairProgress: number; // 0..1
+  repairing: boolean;
+  repairCost: number;
+  generatorOwned: boolean;
+  lastConsumptionKwh: number;
+  lastBill: number;
+}
+
+export interface ManagerRequest {
+  id: string;
+  departmentId: DepartmentId;
+  managerId: string | null;
+  managerName: string;
+  kind: 'hire' | 'equipment' | 'budget' | 'repair' | 'training' | 'salary' | 'expansion' | 'maintenance' | 'contract';
+  message: string;
+  cost: number;
+  status: 'pending' | 'approved' | 'rejected' | 'postponed';
+  createdAtDay: number;
+  resolvedAtDay?: number;
+}
+
+export interface FinancialSnapshot {
+  day: number;
+  revenue: number;
+  expenses: number;
+  payroll: number;
+  rent: number;
+  electricity: number;
+  maintenance: number;
+  profit: number;
+  cash: number;
+}
+
 
 export interface EmployeeBubble {
   text: string;
@@ -160,6 +305,32 @@ export interface Employee {
   lastPaidDay: number;
   lowHappyDays: number;
   lastReviewDay: number;
+  // Phase 02 profile (optional for legacy literals; normalized at runtime)
+  age?: number;
+  education?: string;
+  personality?: string;
+  tier?: EmployeeTier;
+  skills?: Record<string, number>;
+  motivation?: number;
+  careerSatisfaction?: number;
+  workEthic?: number;
+  potential?: number;
+  experienceYears?: number;
+  managerId?: string | null;
+  relationships?: Record<string, number>;
+  workHistory?: string[];
+  shiftPattern?: ShiftPattern;
+  weekendShift?: boolean;
+  overtimeApproved?: boolean;
+  floorId?: string;
+  targetFloorId?: string | null;
+  elevatorFromFloorId?: string | null;
+  elevatorToFloorId?: string | null;
+  rideProgress?: number;
+  pendingDestPos?: Vec2 | null;
+  pendingAfterState?: EmployeeState | null;
+  leaveUntilDay?: number;
+  totalSalaryEarned?: number;
 }
 
 export interface Workstation {
@@ -177,6 +348,7 @@ export interface Workstation {
   chairLevel: number;
   condition: number;
   occupantId: string | null;
+  floorId?: string;
 }
 
 export interface OfficeUpgrades {
@@ -200,6 +372,10 @@ export interface Department {
   completedTasks: number;
   efficiencyBonus: number;
   budgetPct: number; // 50..150% budget allocation
+  budgetPerDay?: number;
+  kind?: string;
+  custom?: boolean;
+  description?: string;
 }
 
 export type BusinessCategory = 'tech' | 'retail' | 'media' | 'logistics' | 'finance';
@@ -236,6 +412,10 @@ export interface BusinessContract {
   durationDays: number;
   recurring: boolean;
   status: 'available' | 'active' | 'completed' | 'failed';
+  category?: string;
+  difficulty?: 'Easy' | 'Normal' | 'Hard' | 'Emergency';
+  requiredEmployees?: number;
+  requiredDepartments?: DepartmentId[];
 }
 
 export type GameEventKind = 'demand_surge' | 'server_outage' | 'team_morale' | 'market_dip' | 'grant_bonus' | 'equipment_sale' | 'vip_client';
@@ -353,6 +533,10 @@ export interface OfflineReport {
   operatingExpenses: number;
   netProfit: number;
   claimed: boolean;
+  electricityExpenses?: number;
+  maintenanceExpenses?: number;
+  loanInterest?: number;
+  equipmentConditionLoss?: number;
 }
 
 export interface GameSettings {
@@ -434,4 +618,16 @@ export interface GameState {
   lastDailyReportDay: number;
   lastInvestorCheckDay: number;
   lastEventHour: number;
+  // Phase 02 systems (defaulted during migration for v1/v2 saves)
+  rooms?: OfficeRoom[];
+  floors?: OfficeFloor[];
+  equipment?: EquipmentItem[];
+  candidates?: CandidateProfile[];
+  managerRequests?: ManagerRequest[];
+  bank?: BankAccount;
+  infrastructure?: InfrastructureState;
+  financialHistory?: FinancialSnapshot[];
+  holidays?: number[];
+  customDepartmentCounter?: number;
+  viewFloorId?: string;
 }
