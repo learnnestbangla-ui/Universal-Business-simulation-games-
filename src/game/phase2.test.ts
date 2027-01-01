@@ -509,7 +509,7 @@ test('P02-29 save/load: v2 save migrates to v3 with Phase 02 defaults; custom de
   delete v2.rooms; delete v2.floors; delete v2.equipment; delete v2.bank; delete v2.infrastructure; delete v2.candidates; delete v2.managerRequests; delete v2.financialHistory; delete v2.holidays;
   const restored = validateAndRestoreGameState(JSON.stringify(v2));
   assert.ok(restored);
-  assert.equal(restored!.version, 3);
+  assert.equal(restored!.version, 4);
   assert.equal(restored!.cash, 77777);
   assert.equal((restored!.rooms ?? []).length > 0, true);
   assert.equal(restored!.bank!.balance, 0);

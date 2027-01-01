@@ -1,0 +1,483 @@
+{
+  "base": "http://127.0.0.1:3000/",
+  "startedAt": "2027-01-01T11:35:59.097Z",
+  "viewports": {
+    "desktop-1280x800": {
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "consoleErrors": [
+        "Failed to load resource: net::ERR_CONNECTION_CLOSED",
+        "Failed to load resource: net::ERR_CONNECTION_CLOSED"
+      ],
+      "interactions": [
+        {
+          "action": "open CEO Office",
+          "ok": true
+        },
+        {
+          "action": "open Corporate Hub",
+          "ok": true
+        },
+        {
+          "action": "tab Investors",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Funding",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Board",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Executives",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Rivals",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Market",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab M&A",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Portfolio",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Branches",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Brand",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Events",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Partners",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Meetings",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Comms",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "start negotiation",
+          "ok": true,
+          "detail": {
+            "negotiateClicked": true,
+            "panelHead": "Investor negotiation room\n1 open · 0 signed\nVictor Sterling · Summit Angel Capital\nSeed Funding · round 1 · deadline day 5 · mood warm\nOPEN\nSTANDING INVESTOR OFFER\n$150,000 for 14% · $57,528 pre-money"
+          }
+        },
+        {
+          "action": "send counter",
+          "ok": true,
+          "detail": {
+            "ok": true,
+            "before": "14",
+            "after": "19"
+          }
+        },
+        {
+          "action": "apply brand preset",
+          "ok": true
+        },
+        {
+          "action": "rename company via brand editor",
+          "ok": true
+        },
+        {
+          "action": "file & pay tax",
+          "ok": true
+        },
+        {
+          "action": "answer call + choose option",
+          "ok": true,
+          "detail": {
+            "answered": true,
+            "requested": true
+          }
+        },
+        {
+          "action": "reload persistence",
+          "ok": true,
+          "brandAfterReload": ""
+        }
+      ],
+      "overflow": [],
+      "screenshots": [
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-01-office.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-02-ceo-office.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-03-hub-investors.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-investors.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-funding.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-board.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-executives.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-competitors.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-market.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-acquisitions.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-companies.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-branches.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-reputation.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-events.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-partnerships.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-meetings.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-comms.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-05-negotiation-open.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-06-negotiation-counter.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-07-brand-editor.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-08-brand-saved.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-09-tax.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-10-comms.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-11-office-after-actions.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/desktop-1280x800-12-after-reload.png"
+      ],
+      "failedRequests": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap",
+          "error": "net::ERR_CONNECTION_CLOSED"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap",
+          "error": "net::ERR_CONNECTION_CLOSED"
+        }
+      ],
+      "perf": {
+        "high": {
+          "quality": "high",
+          "drawCalls": 738,
+          "triangles": 12004,
+          "geometries": 630,
+          "textures": 26,
+          "pixelRatio": 1,
+          "shadowsEnabled": false,
+          "characters": 8,
+          "animStride": 1,
+          "fps": 60.3
+        },
+        "balanced": {
+          "quality": "balanced",
+          "drawCalls": 738,
+          "triangles": 12004,
+          "geometries": 630,
+          "textures": 26,
+          "pixelRatio": 1,
+          "shadowsEnabled": false,
+          "characters": 8,
+          "animStride": 2,
+          "fps": 60.7
+        },
+        "low": {
+          "quality": "low",
+          "drawCalls": 738,
+          "triangles": 12004,
+          "geometries": 630,
+          "textures": 26,
+          "pixelRatio": 1,
+          "shadowsEnabled": false,
+          "characters": 8,
+          "animStride": 3,
+          "fps": 60.5
+        }
+      }
+    },
+    "android-360x640": {
+      "viewport": {
+        "width": 360,
+        "height": 640
+      },
+      "consoleErrors": [
+        "Failed to load resource: net::ERR_CONNECTION_CLOSED",
+        "Failed to load resource: net::ERR_CONNECTION_CLOSED"
+      ],
+      "interactions": [
+        {
+          "action": "open CEO Office",
+          "ok": true
+        },
+        {
+          "action": "open Corporate Hub",
+          "ok": true
+        },
+        {
+          "action": "tab Investors",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Funding",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Board",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Executives",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Rivals",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Market",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab M&A",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Portfolio",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Branches",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Brand",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Events",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Partners",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Meetings",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "tab Comms",
+          "ok": true,
+          "overflow": false
+        },
+        {
+          "action": "start negotiation",
+          "ok": true,
+          "detail": {
+            "negotiateClicked": true,
+            "panelHead": "Investor negotiation room\n1 open · 0 signed\nVictor Sterling · Summit Angel Capital\nSeed Funding · round 1 · deadline day 5 · mood warm\nOPEN\nSTANDING INVESTOR OFFER\n$150,000 for 14% · $57,528 pre-money"
+          }
+        },
+        {
+          "action": "send counter",
+          "ok": true,
+          "detail": {
+            "ok": true,
+            "before": "14",
+            "after": "19"
+          }
+        },
+        {
+          "action": "apply brand preset",
+          "ok": true
+        },
+        {
+          "action": "rename company via brand editor",
+          "ok": true
+        },
+        {
+          "action": "file & pay tax",
+          "ok": true
+        },
+        {
+          "action": "answer call + choose option",
+          "ok": true,
+          "detail": {
+            "answered": true,
+            "requested": true
+          }
+        },
+        {
+          "action": "reload persistence",
+          "ok": true,
+          "brandAfterReload": ""
+        }
+      ],
+      "overflow": [],
+      "screenshots": [
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-01-office.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-02-ceo-office.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-03-hub-investors.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-investors.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-funding.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-board.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-executives.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-competitors.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-market.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-acquisitions.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-companies.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-branches.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-reputation.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-events.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-partnerships.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-meetings.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-04-hub-comms.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-05-negotiation-open.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-06-negotiation-counter.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-07-brand-editor.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-08-brand-saved.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-09-tax.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-10-comms.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-11-office-after-actions.png",
+        "/home/user/Universal-Business-simulation-games-/docs/phase03_finalization/screenshots/android-360x640-12-after-reload.png"
+      ],
+      "failedRequests": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap",
+          "error": "net::ERR_CONNECTION_CLOSED"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap",
+          "error": "net::ERR_CONNECTION_CLOSED"
+        }
+      ],
+      "perf": {
+        "high": {
+          "quality": "high",
+          "drawCalls": 721,
+          "triangles": 12024,
+          "geometries": 610,
+          "textures": 26,
+          "pixelRatio": 1,
+          "shadowsEnabled": false,
+          "characters": 8,
+          "animStride": 1,
+          "fps": 60.5
+        },
+        "balanced": {
+          "quality": "balanced",
+          "drawCalls": 721,
+          "triangles": 12024,
+          "geometries": 610,
+          "textures": 26,
+          "pixelRatio": 1,
+          "shadowsEnabled": false,
+          "characters": 8,
+          "animStride": 2,
+          "fps": 60.5
+        },
+        "low": {
+          "quality": "low",
+          "drawCalls": 721,
+          "triangles": 12024,
+          "geometries": 610,
+          "textures": 26,
+          "pixelRatio": 1,
+          "shadowsEnabled": false,
+          "characters": 8,
+          "animStride": 3,
+          "fps": 60.6
+        }
+      }
+    }
+  },
+  "consoleErrors": [
+    "desktop-1280x800: Failed to load resource: net::ERR_CONNECTION_CLOSED",
+    "desktop-1280x800: Failed to load resource: net::ERR_CONNECTION_CLOSED",
+    "android-360x640: Failed to load resource: net::ERR_CONNECTION_CLOSED",
+    "android-360x640: Failed to load resource: net::ERR_CONNECTION_CLOSED"
+  ],
+  "pageErrors": [],
+  "interactions": [],
+  "screenshots": [
+    "docs/phase03_finalization/screenshots/desktop-1280x800-01-office.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-02-ceo-office.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-03-hub-investors.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-investors.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-funding.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-board.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-executives.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-competitors.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-market.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-acquisitions.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-companies.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-branches.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-reputation.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-events.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-partnerships.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-meetings.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-04-hub-comms.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-05-negotiation-open.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-06-negotiation-counter.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-07-brand-editor.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-08-brand-saved.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-09-tax.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-10-comms.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-11-office-after-actions.png",
+    "docs/phase03_finalization/screenshots/desktop-1280x800-12-after-reload.png",
+    "docs/phase03_finalization/screenshots/android-360x640-01-office.png",
+    "docs/phase03_finalization/screenshots/android-360x640-02-ceo-office.png",
+    "docs/phase03_finalization/screenshots/android-360x640-03-hub-investors.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-investors.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-funding.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-board.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-executives.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-competitors.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-market.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-acquisitions.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-companies.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-branches.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-reputation.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-events.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-partnerships.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-meetings.png",
+    "docs/phase03_finalization/screenshots/android-360x640-04-hub-comms.png",
+    "docs/phase03_finalization/screenshots/android-360x640-05-negotiation-open.png",
+    "docs/phase03_finalization/screenshots/android-360x640-06-negotiation-counter.png",
+    "docs/phase03_finalization/screenshots/android-360x640-07-brand-editor.png",
+    "docs/phase03_finalization/screenshots/android-360x640-08-brand-saved.png",
+    "docs/phase03_finalization/screenshots/android-360x640-09-tax.png",
+    "docs/phase03_finalization/screenshots/android-360x640-10-comms.png",
+    "docs/phase03_finalization/screenshots/android-360x640-11-office-after-actions.png",
+    "docs/phase03_finalization/screenshots/android-360x640-12-after-reload.png"
+  ],
+  "finishedAt": "2027-01-01T11:38:35.639Z"
+}

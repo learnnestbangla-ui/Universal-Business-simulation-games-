@@ -1,14 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Info, Play, Settings } from 'lucide-react';
 import { GameHud } from './components/GameHud';
 import { TitleLogoSvg } from './components/GameIcons';
 import { ManagementModals, type ModalActions } from './components/ManagementModals';
 import { Phase2Modals, type Phase2ModalActions } from './components/Phase2Modals';
 import { Phase2SystemsModals, type Phase2SystemsActions } from './components/Phase2SystemsModals';
+import { Phase3Modals } from './components/Phase3Modals';
+import { createPhase3Actions, type Phase3Actions } from './game/phase3Actions';
 import { ThoughtBubblesOverlay } from './components/ThoughtBubblesOverlay';
 import { soundEngine } from './game/audio';
 import {
   OfficeSceneController,
+  detectRenderQuality,
   type FloatingGain,
   type ProjectedBubble,
 } from './game/OfficeScene';
@@ -75,6 +78,8 @@ import {
   upgradeOfficeFacility,
   upgradeWorkstationPart,
 } from './game/simulation';
+import {
+} from './game/phase3';
 import type { GameScreen, GameState, ModalId } from './game/types';
 
 function shouldAutostart(): boolean {
@@ -88,6 +93,7 @@ function shouldAutostart(): boolean {
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<OfficeSceneController | null>(null);
+  const speedBeforeHideRef = useRef<0 | 1 | 2 | 4>(1);
 
   // Authoritative simulation state stored in ref (zero 60Hz React reconciliation!)
   const stateRef = useRef<GameState>(null as unknown as GameState);
@@ -202,6 +208,11 @@ export default function App() {
         setActiveModal('furniture_detail');
         forceUiSync();
       },
+      onSelectCeo: () => {
+        soundEngine.playClick();
+        setActiveModal('ceo');
+        forceUiSync();
+      },
       onBubblesUpdate: (b, g) => {
         setBubbles(b);
         setGains(g);
@@ -247,14 +258,22 @@ export default function App() {
       },
     });
     sceneRef.current = controller;
-    controller.applyGraphicsQuality(stateRef.current.settings.graphicsQuality);
+    controller.applyGraphicsQuality(stateRef.current.settings.graphicsQuality ?? detectRenderQuality());
+    // QA/debug handle for the documented performance procedure (read-only usage).
+    (window as unknown as { __ubeScene?: unknown }).__ubeScene = controller;
 
     const onBeforeUnload = () => {
       saveToLocalStorage(stateRef.current);
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        // Tab suspended: save, then stop the clock so wages/rent are not paid for a
+        // backgrounded tab (offline catch-up is handled by the offline report on return).
+        speedBeforeHideRef.current = stateRef.current.clock.speed;
+        stateRef.current.clock.speed = 0;
         saveToLocalStorage(stateRef.current);
+      } else if (document.visibilityState === 'visible') {
+        if (speedBeforeHideRef.current > 0) stateRef.current.clock.speed = speedBeforeHideRef.current;
       }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -664,6 +683,31 @@ export default function App() {
     },
   };
 
+
+  const phase3Actions: Phase3Actions = useMemo(
+    () =>
+      createPhase3Actions({
+        getState: () => stateRef.current,
+        commit: () => {
+          saveToLocalStorage(stateRef.current);
+          forceUiSync();
+        },
+        notify: (text) => showToast(text),
+        play: (kind) => {
+          if (kind === 'cash') soundEngine.playCash();
+          else if (kind === 'upgrade') soundEngine.playUpgrade();
+          else if (kind === 'levelup') soundEngine.playLevelUp();
+          else if (kind === 'notify') soundEngine.playNotify();
+          else if (kind === 'error') soundEngine.playError();
+          else soundEngine.playClick();
+        },
+        close: actions.onClose,
+        openModal: actions.onOpenModal,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   // Read live state (uiVersion forces fresh render on throttled sync ticks)
   void uiVersion;
   const state = stateRef.current;
@@ -779,6 +823,12 @@ export default function App() {
             state={state}
             activeModal={activeModal}
             actions={phase2SystemsActions}
+          />
+
+          <Phase3Modals
+            state={state}
+            activeModal={activeModal}
+            actions={phase3Actions}
           />
         </>
       )}

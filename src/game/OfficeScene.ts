@@ -41,6 +41,8 @@ interface ActiveGain3D {
 export interface OfficeSceneCallbacks {
   onSelectEmployee: (employeeId: string) => void;
   onSelectWorkstation: (workstationId: string) => void;
+  /** Phase 03: the CEO character is a first-class 3D actor. */
+  onSelectCeo?: () => void;
   onBubblesUpdate: (bubbles: ProjectedBubble[], gains: FloatingGain[]) => void;
   onTickSimulation: (dt: number) => Array<{ revenue: number; x: number; z: number; y?: number }>;
   getState: () => GameState;
@@ -57,6 +59,30 @@ const _sunDay = new THREE.Color('#fff6e0');
 const _sunSunset = new THREE.Color('#ffaa77');
 const _sunNight = new THREE.Color('#8ca8ff');
 const _curSun = new THREE.Color();
+
+function hasCeoSelection(sel: { type: 'employee' | 'workstation' | null; id: string | null }): boolean {
+  return sel.type === 'employee' && sel.id === 'ceo';
+}
+
+export type RenderQuality = 'low' | 'balanced' | 'high';
+
+/**
+ * Picks a starting quality tier from what the device reports. Phones with little RAM/CPU
+ * land on 'low', which disables shadows, caps the pixel ratio at 1 and strides character
+ * animation. Nothing here is a substitute for real-device profiling — it is a safe default.
+ */
+export function detectRenderQuality(): RenderQuality {
+  try {
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const mem = nav.deviceMemory ?? 4;
+    const cores = nav.hardwareConcurrency ?? 4;
+    if (mem <= 2 || cores <= 2) return 'low';
+    if (mem <= 4 || cores <= 4) return 'balanced';
+    return 'high';
+  } catch {
+    return 'balanced';
+  }
+}
 
 function detectSoftwareGl(): boolean {
   try {
@@ -92,6 +118,11 @@ export class OfficeSceneController {
 
   private wsRigs = new Map<string, WorkstationRig>();
   private empRigs = new Map<string, CharacterRig>();
+  private ceoRig: CharacterRig | null = null;
+  private quality: RenderQuality = 'balanced';
+  private animFrame = 0;
+  private animStride = 2;
+  private hidden = false;
   private pickables: THREE.Object3D[] = [];
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -130,6 +161,7 @@ export class OfficeSceneController {
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
   private onBlurBound: () => void;
+  private onVisibilityBound: () => void;
 
   constructor(container: HTMLElement, callbacks: OfficeSceneCallbacks) {
     this.container = container;
@@ -239,6 +271,10 @@ export class OfficeSceneController {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
       this.keys.add(e.code);
     };
+    this.onVisibilityBound = () => {
+      this.hidden = document.visibilityState === 'hidden';
+      if (this.hidden) this.keys.clear();
+    };
     this.onKeyUpBound = (e) => this.keys.delete(e.code);
     this.onBlurBound = () => {
       this.keys.clear();
@@ -253,6 +289,7 @@ export class OfficeSceneController {
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('blur', this.onBlurBound);
+    document.addEventListener('visibilitychange', this.onVisibilityBound);
 
     this.resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -282,10 +319,43 @@ export class OfficeSceneController {
     this.targetZoom = 1.0;
   }
 
-  public applyGraphicsQuality(quality: 'low' | 'high') {
-    if (this.isSoftwareGl) return;
-    this.renderer.shadowMap.enabled = quality === 'high';
-    this.renderer.setPixelRatio(quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+  public applyGraphicsQuality(quality: RenderQuality) {
+    this.quality = quality === 'high' || quality === 'balanced' || quality === 'low' ? quality : 'balanced';
+    this.animStride = this.quality === 'high' ? 1 : this.quality === 'balanced' ? 2 : 3;
+    if (this.isSoftwareGl) {
+      this.renderer.setPixelRatio(1);
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.shadowMap.enabled = this.quality !== 'low';
+    this.renderer.setPixelRatio(this.quality === 'high' ? Math.min(dpr, 2) : this.quality === 'balanced' ? Math.min(dpr, 1.5) : 1);
+    if (this.sunLight?.shadow) {
+      const size = this.quality === 'high' ? 2048 : this.quality === 'balanced' ? 1024 : 512;
+      if (this.sunLight.shadow.mapSize.x !== size) {
+        this.sunLight.shadow.mapSize.set(size, size);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null as unknown as THREE.WebGLRenderTarget;
+      }
+    }
+    // Lower tier also trims the shadow-casting distance.
+    this.sunLight.shadow.camera.far = this.quality === 'high' ? 60 : this.quality === 'balanced' ? 46 : 36;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+  }
+
+  /** QA hook: live renderer counters (used by the browser performance procedure). */
+  public getRenderStats() {
+    const info = this.renderer.info;
+    return {
+      quality: this.quality,
+      drawCalls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      pixelRatio: this.renderer.getPixelRatio(),
+      shadowsEnabled: this.renderer.shadowMap.enabled,
+      characters: this.empRigs.size + (this.ceoRig ? 1 : 0),
+      animStride: this.animStride,
+    };
   }
 
   private updateCameraProjection() {
@@ -401,9 +471,12 @@ export class OfficeSceneController {
 
     // Prefer employee over workstation if both overlap
     const empHit = hits.find((h) => h.object.userData.pickType === 'employee');
-    const hit = empHit ?? hits[0];
+    const ceoHit = hits.find((h) => h.object.userData.pickType === 'ceo');
+    const hit = ceoHit ?? empHit ?? hits[0];
     const { pickType, id } = hit.object.userData;
-    if (pickType === 'employee' && typeof id === 'string') {
+    if (pickType === 'ceo') {
+      this.cb.onSelectCeo?.();
+    } else if (pickType === 'employee' && typeof id === 'string') {
       this.cb.onSelectEmployee(id);
     } else if (pickType === 'workstation' && typeof id === 'string') {
       this.cb.onSelectWorkstation(id);
@@ -459,6 +532,24 @@ export class OfficeSceneController {
       }
     });
 
+    // Phase 03: CEO character — built once from the CEO profile, never an employee record.
+    const ceoProfile = state.phase3?.ceo;
+    if (ceoProfile) {
+      if (!this.ceoRig) {
+        this.ceoRig = buildCharacterModel('ceo', ceoProfile.appearance, this.shadowTex);
+        this.ceoRig.root.userData = { pickType: 'ceo', id: 'ceo' };
+        this.ceoRig.hitBox.userData = { pickType: 'ceo', id: 'ceo' };
+        this.scene.add(this.ceoRig.root);
+        this.pickables.push(this.ceoRig.hitBox);
+      }
+      const onFloor1 = (state.viewFloorId ?? 'floor_1') === 'floor_1';
+      this.ceoRig.root.visible = onFloor1;
+    } else if (this.ceoRig) {
+      this.scene.remove(this.ceoRig.root);
+      this.pickables = this.pickables.filter((p) => p !== this.ceoRig!.hitBox);
+      this.ceoRig = null;
+    }
+
     // Remove fired employees cleanly
     for (const [id, rig] of this.empRigs.entries()) {
       if (!activeIds.has(id)) {
@@ -510,7 +601,10 @@ export class OfficeSceneController {
 
   private animateCharacters(state: GameState, nowSec: number) {
     const sel = this.cb.getSelection();
+    this.animFrame = (this.animFrame + 1) % 6;
+    let idx = 0;
     for (const emp of state.employees) {
+      idx += 1;
       const rig = this.empRigs.get(emp.id);
       if (!rig) continue;
 
@@ -522,6 +616,9 @@ export class OfficeSceneController {
         baseY = THREE.MathUtils.lerp(floorHeightFor(emp.elevatorFromFloorId), floorHeightFor(emp.elevatorToFloorId), emp.rideProgress ?? 0);
       }
       rig.root.visible = emp.state !== 'off_duty' && (empFloor === viewedFloor || inElevator);
+      // Perf: never spend animation work on hidden rigs, and stagger the rest by quality tier.
+      if (!rig.root.visible) continue;
+      if (this.animStride > 1 && (this.animFrame + idx) % this.animStride !== 0) continue;
       rig.root.position.set(emp.position2D.x, baseY, emp.position2D.z);
       rig.root.rotation.y = emp.facingRad;
       rig.selectRing.visible = sel.type === 'employee' && sel.id === emp.id;
@@ -705,6 +802,57 @@ export class OfficeSceneController {
     this.frameId = window.setTimeout(poll, 6);
   }
 
+  /** CEO animation: walks the office floor, sits at the executive desk, attends meetings. */
+  private animateCeo(state: GameState, nowSec: number) {
+    const rig = this.ceoRig;
+    const ceo = state.phase3?.ceo;
+    if (!rig || !ceo) return;
+    const walking = ceo.activity === 'walking';
+    rig.root.position.set(ceo.position.x, 0, ceo.position.z);
+    rig.root.rotation.y = ceo.facingRad;
+    rig.selectRing.visible = hasCeoSelection(this.cb.getSelection());
+    rig.coffeeCup.visible = false;
+
+    if (walking) {
+      const p = ceo.walkPhase;
+      rig.bodyGroup.position.y = Math.abs(Math.sin(p)) * 0.07;
+      rig.legL.rotation.x = Math.sin(p) * 0.58;
+      rig.legR.rotation.x = -Math.sin(p) * 0.58;
+      rig.armL.rotation.x = -Math.sin(p) * 0.48;
+      rig.armR.rotation.x = Math.sin(p) * 0.48;
+      rig.headGroup.rotation.x = 0;
+      rig.headGroup.rotation.y = 0;
+    } else if (ceo.seated) {
+      rig.bodyGroup.position.y = -0.06;
+      rig.legL.rotation.x = -1.35;
+      rig.legR.rotation.x = -1.35;
+      if (ceo.activity === 'using_computer' || ceo.activity === 'reviewing_reports') {
+        const t = nowSec * 9;
+        rig.armL.rotation.x = -0.95 + Math.sin(t) * 0.12;
+        rig.armR.rotation.x = -0.95 + Math.cos(t * 1.1) * 0.12;
+        rig.headGroup.rotation.x = 0.06;
+      } else if (ceo.activity === 'reading_documents') {
+        rig.armL.rotation.x = -1.15;
+        rig.armR.rotation.x = -1.15;
+        rig.headGroup.rotation.x = 0.18;
+      } else {
+        rig.armL.rotation.x = -0.55;
+        rig.armR.rotation.x = -0.55;
+        rig.headGroup.rotation.x = -0.04;
+        rig.headGroup.rotation.y = Math.sin(nowSec * 0.9) * 0.12;
+      }
+    } else {
+      // Standing / in a meeting: subtle idle sway.
+      rig.bodyGroup.position.y = 0;
+      rig.legL.rotation.x = 0;
+      rig.legR.rotation.x = 0;
+      rig.armL.rotation.x = Math.sin(nowSec * 1.6) * 0.12;
+      rig.armR.rotation.x = -Math.sin(nowSec * 1.6) * 0.12;
+      rig.headGroup.rotation.x = 0;
+      rig.headGroup.rotation.y = Math.sin(nowSec * 1.1) * 0.2;
+    }
+  }
+
   private animateEnvironment(state: GameState, nowSec: number, dt: number) {
     // 1. Moving outdoor cars on front road
     for (const car of this.plantSet.movingCars) {
@@ -765,12 +913,21 @@ export class OfficeSceneController {
       }
     }
 
+    if (this.hidden) {
+      // Tab is in the background: drop the frame entirely (the simulation itself is
+      // paused/throttled by App, and dt is clamped on resume so nothing teleports).
+      this.renderer.render(this.scene, this.camera);
+      this.frameId = requestAnimationFrame(this.tick);
+      return;
+    }
+
     const state = this.cb.getState();
     this.syncEntities(state);
     this.updateCameraTransform(dt);
     this.updateDayNightLighting(state.clock.hour, Boolean(state.infrastructure?.active && !state.infrastructure.generatorOwned));
     this.animateEnvironment(state, now / 1000, dt);
     this.animateCharacters(state, now / 1000);
+    this.animateCeo(state, now / 1000);
     this.broadcastBubbles(state, dt);
 
     this.renderer.render(this.scene, this.camera);
@@ -795,6 +952,7 @@ export class OfficeSceneController {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('blur', this.onBlurBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityBound);
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
       this.container.removeChild(dom);

@@ -163,7 +163,7 @@ export function ManagementModals({
 }: ManagementModalsProps) {
   const [empTab, setEmpTab] = useState<'roster' | 'hire'>('roster');
   const [upgTab, setUpgTab] = useState<'workstations' | 'facilities'>('workstations');
-  const [msgTab, setMsgTab] = useState<'all' | 'manager' | 'employee' | 'investor' | 'event' | 'contract'>('all');
+  const [msgTab, setMsgTab] = useState<'all' | 'manager' | 'employee' | 'investor' | 'board' | 'executive' | 'competitor' | 'crisis' | 'finance' | 'event' | 'contract'>('all');
   const [newDeptName, setNewDeptName] = useState('');
 
   // Offline earnings modal takes priority if pending
@@ -971,7 +971,7 @@ export function ManagementModals({
     return (
       <ClayModal title="CEO Mobile Inbox" subtitle="Managers · Employees · Investors" headerAccent="blue" onClose={actions.onClose} maxWidthClass="max-w-2xl">
         <div className="mb-3 flex flex-wrap gap-1.5">
-          {(['all', 'manager', 'employee', 'investor', 'event', 'contract'] as const).map((t) => (
+          {(['all', 'manager', 'employee', 'investor', 'board', 'executive', 'competitor', 'crisis', 'finance', 'event', 'contract'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -1392,7 +1392,10 @@ export function ManagementModals({
             </div>
             <button
               type="button"
-              onClick={() => actions.onUpdateSettings({ graphicsQuality: state.settings.graphicsQuality === 'high' ? 'low' : 'high' })}
+              onClick={() => {
+                const next = state.settings.graphicsQuality === 'high' ? 'balanced' : state.settings.graphicsQuality === 'balanced' ? 'low' : 'high';
+                actions.onUpdateSettings({ graphicsQuality: next });
+              }}
               className="clay-btn-blue cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold uppercase"
             >
               {state.settings.graphicsQuality}

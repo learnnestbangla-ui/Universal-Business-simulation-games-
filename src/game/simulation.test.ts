@@ -349,7 +349,7 @@ test('save migration upgrades v1 save cleanly to v3 without losing progress', ()
 
   const restored = validateAndRestoreGameState(JSON.stringify(v1Payload));
   assert.ok(restored);
-  assert.equal(restored.version, 3); // Phase 02 SAVE_VERSION (v1/v2 migrate forward)
+  assert.equal(restored.version, 4); // Phase 03 SAVE_VERSION (v1/v2/v3 migrate forward)
   assert.equal(restored.cash, 33333);
   assert.equal(restored.cityProperties.length >= 5, true);
   assert.equal(restored.contracts.length >= 3, true);
