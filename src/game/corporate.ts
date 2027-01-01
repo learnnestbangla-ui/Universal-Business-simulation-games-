@@ -1,4 +1,4 @@
-import { appendLedger, creditCash, debitCash, nextEconomyId } from './economy';
+import { creditCash, debitCash, nextEconomyId } from './economy';
 import type {
   AcquisitionOffer,
   BoardMember,
@@ -235,12 +235,18 @@ export function getBoardVoteTotals(state: GameState, motionId: string) {
   return { for: weight('for'), against: weight('against'), abstain: weight('abstain'), votes: votes.length };
 }
 
-function chargeMotion(state: GameState, motion: BoardMotion, entryDay?: number) {
+function chargeMotion(
+  state: GameState,
+  motion: BoardMotion,
+  entryDay?: number,
+  category = 'Board Motion',
+  description = motion.title,
+) {
   if (motion.cost <= 0) return { ok: true as const };
   if (state.cash < motion.cost) return { ok: false as const, error: `Need ${money(motion.cost)} cash to implement this motion.` };
-  state.cash -= motion.cost;
-  state.totalExpenses += motion.cost;
-  appendLedger(state, nextEconomyId(state, 'tx_board'), 'expense', 'Board Motion', motion.title, motion.cost, 'other', entryDay);
+  // The approved motion amount is the single charge, including for acquisitions and
+  // partnerships. debitCash keeps cash, expenses, liabilities and the ledger aligned.
+  debitCash(state, nextEconomyId(state, 'tx_board'), category, description, motion.cost, 'other', entryDay);
   return { ok: true as const };
 }
 
@@ -248,12 +254,21 @@ function executeApprovedMotion(state: GameState, motion: BoardMotion): { ok: boo
   const corporate = ensureCorporate(state);
   const entryDay = state.clock.day - 1;
   if (motion.kind === 'acquisition') {
-    const result = acquireBusiness(state, motion.relatedId ?? '', true);
+    const offer = corporate.acquisitionOffers.find((item) => item.id === motion.relatedId && item.status === 'available');
+    if (!offer) return { ok: false, error: 'Acquisition offer is no longer available.', outcome: '' };
+    if (state.level < offer.requiredLevel) return { ok: false, error: `Requires CEO Level ${offer.requiredLevel}.`, outcome: '' };
+    const charged = chargeMotion(state, motion, entryDay, 'Acquisition', `Acquired ${offer.name}`);
+    if (!charged.ok) return { ok: false, error: charged.error, outcome: '' };
+    const result = acquireBusiness(state, motion.relatedId ?? '', false);
     if (!result.ok) return { ok: false, error: result.error, outcome: '' };
-    return { ok: true, outcome: `${motion.relatedId ? corporate.acquisitionOffers.find((offer) => offer.id === motion.relatedId)?.name : 'Business'} acquired through board approval.` };
+    return { ok: true, outcome: `${offer.name} acquired through board approval.` };
   }
   if (motion.kind === 'partnership') {
-    const result = respondToPartnership(state, motion.relatedId ?? '', 'accept', true);
+    const partnership = corporate.partnerships.find((item) => item.id === motion.relatedId && item.status === 'available');
+    if (!partnership) return { ok: false, error: 'Partnership offer is no longer available.', outcome: '' };
+    const charged = chargeMotion(state, motion, entryDay, 'Partnership', `Activated ${partnership.name}`);
+    if (!charged.ok) return { ok: false, error: charged.error, outcome: '' };
+    const result = respondToPartnership(state, motion.relatedId ?? '', 'accept', false);
     if (!result.ok) return { ok: false, error: result.error, outcome: '' };
     return { ok: true, outcome: 'Partnership activated through board approval.' };
   }
@@ -303,9 +318,7 @@ export function acquireBusiness(state: GameState, offerId: string, charge = true
   if (state.level < offer.requiredLevel) return { ok: false, error: `Requires CEO Level ${offer.requiredLevel}.` };
   if (charge && state.cash < offer.askingPrice) return { ok: false, error: `Need ${money(offer.askingPrice)} cash for this acquisition.` };
   if (charge) {
-    state.cash -= offer.askingPrice;
-    state.totalExpenses += offer.askingPrice;
-    appendLedger(state, nextEconomyId(state, 'tx_acq'), 'expense', 'Acquisition', `Acquired ${offer.name}`, offer.askingPrice, 'other');
+    debitCash(state, nextEconomyId(state, 'tx_acq'), 'Acquisition', `Acquired ${offer.name}`, offer.askingPrice, 'other');
   }
   const business = {
     id: nextEconomyId(state, 'bus'),
@@ -349,9 +362,7 @@ export function respondToPartnership(
   }
   if (charge && state.cash < partnership.setupCost) return { ok: false, error: `Need ${money(partnership.setupCost)} cash to activate.` };
   if (charge) {
-    state.cash -= partnership.setupCost;
-    state.totalExpenses += partnership.setupCost;
-    appendLedger(state, nextEconomyId(state, 'tx_part'), 'expense', 'Partnership', `Activated ${partnership.name}`, partnership.setupCost, 'other');
+    debitCash(state, nextEconomyId(state, 'tx_part'), 'Partnership', `Activated ${partnership.name}`, partnership.setupCost, 'other');
   }
   partnership.status = 'active';
   partnership.startsDay = state.clock.day;

@@ -17,6 +17,8 @@ import type {
 
 export const SAVE_STORAGE_KEY = 'ube_phase1_save_v1';
 export const SAVE_BACKUP_KEY = 'ube_phase1_save_v1_backup';
+/** Phase 03 used this slot before the shared Phase 04 key was introduced. */
+export const SAVE_LEGACY_BACKUP_KEY = `${SAVE_STORAGE_KEY}__backup`;
 export const SAVE_RECOVERY_KEY = 'ube_phase1_save_v1_recovery';
 export const SAVE_CORRUPTED_KEY = 'ube_phase1_save_v1_corrupted';
 export const SAVE_VERSION = 4;

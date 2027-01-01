@@ -163,7 +163,7 @@ export function ManagementModals({
 }: ManagementModalsProps) {
   const [empTab, setEmpTab] = useState<'roster' | 'hire'>('roster');
   const [upgTab, setUpgTab] = useState<'workstations' | 'facilities'>('workstations');
-  const [msgTab, setMsgTab] = useState<'all' | 'manager' | 'employee' | 'investor' | 'event' | 'contract'>('all');
+  const [msgTab, setMsgTab] = useState<'all' | 'manager' | 'employee' | 'investor' | 'board' | 'executive' | 'competitor' | 'crisis' | 'finance' | 'event' | 'contract'>('all');
   const [newDeptName, setNewDeptName] = useState('');
 
   // Offline earnings modal takes priority if pending
@@ -982,7 +982,7 @@ export function ManagementModals({
     return (
       <ClayModal title="CEO Mobile Inbox" subtitle="Managers · Employees · Investors" headerAccent="blue" onClose={actions.onClose} maxWidthClass="max-w-2xl">
         <div className="mb-3 flex flex-wrap gap-1.5">
-          {(['all', 'manager', 'employee', 'investor', 'event', 'contract'] as const).map((t) => (
+          {(['all', 'manager', 'employee', 'investor', 'board', 'executive', 'competitor', 'crisis', 'finance', 'event', 'contract'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -1357,6 +1357,23 @@ export function ManagementModals({
           <div className="clay-card rounded-2xl p-3 space-y-2">
             <div className="flex items-center justify-between"><span className="text-sm font-bold text-[#1e3a8a]">{bn ? 'মাস্টার ভলিউম' : 'Master Volume'}</span><button type="button" onClick={() => actions.onUpdateSettings({ masterMuted: !(state.settings.masterMuted ?? false) })} className={`${state.settings.masterMuted ? 'clay-btn-red' : 'clay-btn-green'} cursor-pointer rounded-xl px-3 py-1 text-xs font-extrabold`}>{state.settings.masterMuted ? 'MUTED' : 'MUTE'}</button></div>
             <input aria-label="Master volume" type="range" min={0} max={100} value={Math.round((state.settings.masterVolume ?? 1) * 100)} onChange={(e) => actions.onUpdateSettings({ masterVolume: Number(e.target.value) / 100 })} className="w-full accent-[#16a34a]" />
+          </div>
+
+          <div className="clay-card flex items-center justify-between rounded-2xl p-3">
+            <div className="flex items-center gap-2 font-bold text-sm text-[#1e3a8a]">
+              <Cpu className="h-5 w-5" />
+              Graphics Quality
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = state.settings.graphicsQuality === 'high' ? 'balanced' : state.settings.graphicsQuality === 'balanced' ? 'low' : 'high';
+                actions.onUpdateSettings({ graphicsQuality: next });
+              }}
+              className="clay-btn-blue cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold uppercase"
+            >
+              {state.settings.graphicsQuality}
+            </button>
           </div>
 
           <div className="grid grid-cols-2 gap-2">

@@ -15,11 +15,13 @@ import {
   appointExecutive,
   castBoardVote,
   proposeBoardMotion,
+  removeExecutive,
   respondToPartnership,
   resolveBoardMotion,
   settleCorporateDay,
   settleCorporateTax,
 } from './corporate';
+import { getExecutiveFinanceMultiplier } from './phase3';
 import { createSaveIntegrity, verifySaveIntegrity } from './saveCodec';
 import { SAVE_BACKUP_KEY, SAVE_CORRUPTED_KEY, SAVE_STORAGE_KEY, SAVE_VERSION } from './config';
 
@@ -123,6 +125,42 @@ test('P04 rollover keeps branch and corporate revenue in one daily ledger total'
   assert.ok(snapshot);
   assert.equal(snapshot.revenue, totals.revenue);
   assert.ok(state.ledger.some((entry) => entry.category === 'Acquired Business Income'));
+});
+
+test('P04 partnership board approval charges the approved motion once', () => {
+  const state = createInitialGameState();
+  state.cash = 100000;
+  state.level = 2;
+  const partnership = state.corporate!.partnerships.find((item) => item.id === 'partner_retail')!;
+  const proposed = proposeBoardMotion(state, {
+    title: 'Activate retail partnership', description: 'Approve the agreed integration budget.', kind: 'partnership', cost: 1234, relatedId: partnership.id,
+  });
+  assert.equal(proposed.ok, true);
+  const motionId = proposed.motion!.id;
+  assert.equal(castBoardVote(state, motionId, 'board_ceo', 'for').ok, true);
+  assert.equal(castBoardVote(state, motionId, 'board_independent', 'for').ok, true);
+  const before = state.cash;
+  assert.equal(resolveBoardMotion(state, motionId).ok, true);
+  assert.equal(state.cash, before - 1234);
+  assert.equal(partnership.status, 'active');
+  const charges = state.ledger.filter((entry) => entry.category === 'Partnership');
+  assert.equal(charges.length, 1);
+  assert.equal(charges[0].amount, 1234);
+});
+
+test('P04 explicit executive appointments feed Phase 03 finance multipliers', () => {
+  const state = createInitialGameState();
+  const corporateExecutiveId = state.corporate?.executives.find((item) => item.employeeId)?.employeeId;
+  const employee = state.employees.find((item) => item.id !== corporateExecutiveId)!;
+  employee.tier = 'Department Manager';
+  employee.isManager = true;
+  const before = getExecutiveFinanceMultiplier(state);
+  assert.equal(appointExecutive(state, employee.id, 'CFO').ok, true);
+  const appointed = getExecutiveFinanceMultiplier(state);
+  assert.ok(appointed < before);
+  const appointment = state.corporate!.executives.find((item) => item.active && item.role === 'CFO')!;
+  assert.equal(removeExecutive(state, appointment.id).ok, true);
+  assert.equal(getExecutiveFinanceMultiplier(state), before);
 });
 
 test('P04 offline reports preserve losses and duplicate claims do not move cash', () => {

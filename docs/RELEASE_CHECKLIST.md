@@ -9,9 +9,9 @@
 
 | Command | Result | Evidence |
 |---|---|---|
-| `npm test` | **Tested — 79/79 passed** | Node test runner, including `src/game/phase4.test.ts` |
+| `npm test` | **Tested — 161/161 passed** | Node test runner, including the Phase 03 and Phase 04 suites |
 | `npm run lint` | **Tested — `tsc --noEmit` exited 0** | TypeScript check |
-| `npm run build` | **Tested — Vite production build exited 0** | 1,694 modules; JS 1,145.83 kB / 304.23 kB gzip; CSS 52.78 kB / 9.59 kB gzip |
+| `npm run build` | **Tested — Vite production build exited 0** | 1,702 modules; JS 1,386.27 kB / 369.40 kB gzip; CSS 58.50 kB / 10.44 kB gzip |
 | Production preview | **Verified** | `vite preview` on port 4173; manifest HTTP 200; service worker controlled the page; offline reload rendered one canvas |
 
 Build warnings are non-fatal: Vite's native config loader warns about `__dirname`, and the main JavaScript chunk exceeds 500 kB. These are recorded in `docs/PERFORMANCE_REPORT.md`, not hidden.
@@ -24,7 +24,7 @@ Build warnings are non-fatal: Vite's native config loader warns about `__dirname
 | Productive work requires an eligible workplace | **Implemented / Tested** | Desk occupancy, floor, condition and duplicate-assignment checks are in the simulation; existing task/navigation regressions remain passing. |
 | Navigation and character animation | **Implemented / Tested / Verified** | A* and elevator regression tests pass; real Chromium screenshots show the 3D office and employee rigs. Physical-device animation quality is **Partial**. |
 | Corporate executives, weighted board votes and motions | **Implemented / Tested** | `src/game/corporate.ts`, `src/components/Phase4Modals.tsx`; duplicate votes/roles and one-time acquisition charges have regression coverage. |
-| Competitors, acquisitions, partnerships and corporate tax | **Implemented / Tested** | Daily portfolio settlement, market movement, tax and rollover tests pass. Browser board validation was also exercised. |
+| Competitors, acquisitions, partnerships and corporate tax | **Implemented / Tested** | Daily portfolio settlement and market movement use the shared ledger; integrated tax uses Phase 03's filing schedule without a duplicate daily charge. Browser board validation was also exercised. |
 | Branch and loan accounting | **Implemented / Tested** | Previous-day ledger totals, branch double-count regression, accrued-interest behavior and corporate daily totals are covered. |
 | Offline progression | **Implemented / Tested / Verified** | Shift/workplace eligibility, signed losses, contract allocation, 12-hour cap, persistent receipts and backup-overlap protection. Browser report settlement was exercised. |
 | Save migration, integrity and recovery | **Implemented / Tested / Verified** | v1–v3 to v4 migration, checksum rejection, backups, quarantine and explicit restore. Browser recovery was exercised with QA-only suppression of unload autosaves during corruption injection. |

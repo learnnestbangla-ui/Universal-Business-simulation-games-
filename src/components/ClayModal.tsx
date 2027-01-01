@@ -31,6 +31,7 @@ export function ClayModal({
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      data-testid="clay-modal"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -57,7 +58,11 @@ export function ClayModal({
         </div>
 
         {/* Scrollable body */}
-        <div className="ube-scroll flex-1 overflow-y-auto p-4 sm:p-5">{children}</div>
+        <div className="ube-scroll flex-1 overflow-y-auto p-4 sm:p-5" data-testid="clay-modal-body">
+          <div data-testid="clay-modal-content" data-modal-title={title}>
+            {children}
+          </div>
+        </div>
       </div>
     </div>
   );

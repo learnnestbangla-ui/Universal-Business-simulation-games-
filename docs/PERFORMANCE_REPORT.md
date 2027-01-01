@@ -6,9 +6,9 @@
 
 Final `npm run build` result:
 
-- Modules transformed: **1,694**.
-- Main JavaScript: **1,145.83 kB**, approximately **304.23 kB gzip**.
-- Main CSS: **52.78 kB**, approximately **9.59 kB gzip**.
+- Modules transformed: **1,702** after Phase 03/04 integration.
+- Main JavaScript: **1,386.27 kB**, approximately **369.40 kB gzip**.
+- Main CSS: **58.50 kB**, approximately **10.44 kB gzip**.
 - Vite build completed successfully.
 - Non-fatal warnings: native config-loader compatibility with `__dirname`; main chunk larger than 500 kB.
 
@@ -35,6 +35,7 @@ Real Chromium runs used `@sparticuz/chromium` 158.0.1 and Playwright Core 1.66.1
 - Mobile emulation viewport: 390×844; one canvas rendered, corporate dialog opened, and `document.documentElement.scrollWidth` was 390.
 - Production offline reload: one canvas rendered with no page errors.
 - Final desktop and mobile runs reported no application page errors and no failed resource requests after local fonts were bundled.
+- Post-merge smoke checks opened both Phase 03 corporate entry points and the Phase 04 Corp modal at 1280×800 and 390×844; the navigation dock remained in the viewport and `scrollWidth` stayed at 390 on mobile.
 
 These are functional smoke observations, **not FPS, memory, thermal, battery, or device benchmarks**.
 

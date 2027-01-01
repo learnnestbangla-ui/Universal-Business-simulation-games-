@@ -37,8 +37,8 @@ The initial source audit is retained at [`docs/phase04_initial_audit.md`](docs/p
 ### Gameplay and economy
 
 - `src/game/economy.ts` centralizes ID allocation, classified ledger entries, daily totals and cash credit/debit helpers.
-- `src/game/corporate.ts` implements executive appointments, board voting, motions, competitors, acquisitions, partnerships, market movement and daily/tax settlement.
-- `src/game/simulation.ts` wires corporate market/day/tax settlement into rollover and keeps financial snapshots aligned with previous-day ledger totals.
+- `src/game/corporate.ts` implements executive appointments, board voting, motions, competitors, acquisitions, partnerships, market movement and standalone daily/tax settlement helpers.
+- `src/game/simulation.ts` wires corporate market/day settlement into rollover and keeps financial snapshots aligned with previous-day ledger totals. Integrated daily tax uses Phase 03's configurable filing schedule, avoiding a second daily tax charge; offline reports retain their explicit tax settlement.
 - Revenue remains tied to genuine productive work at an operational workplace. Financing, transfers and rewards are separated from operating profit.
 
 ### Navigation, animation, UI and audio
@@ -70,13 +70,13 @@ The initial source audit is retained at [`docs/phase04_initial_audit.md`](docs/p
 
 | Check | Result |
 |---|---|
-| `npm test` | **Tested — 79/79 passed** |
+| `npm test` | **Tested — 161/161 passed after Phase 03/04 integration** |
 | `npm run lint` | **Tested — `tsc --noEmit` exited 0** |
-| `npm run build` | **Tested — Vite build exited 0; 1,694 modules** |
+| `npm run build` | **Tested — Vite build exited 0; 1,702 modules** |
 | Production manifest | **Verified — HTTP 200** |
 | Production service worker | **Verified — controlled page and offline canvas reload** |
 
-The test script now includes `src/game/phase4.test.ts`. Tests cover corporate leadership, weighted voting, one-time acquisition charges, daily portfolio/tax settlement, rollover ledger reconciliation, offline duplicate/loss behavior, backup replay, checksum rejection, v3 migration and local backup recovery. Existing Phase 01/02/finalization tests were retained and updated only for the intentional v4/accounting contract changes.
+The test script includes the Phase 03 and Phase 04 suites. Tests cover corporate leadership, weighted voting, one-time acquisition and partnership charges, daily portfolio settlement, rollover ledger reconciliation, offline duplicate/loss behavior, backup replay, checksum rejection, v3 migration and local backup recovery. Phase 03 legacy fixtures explicitly remove checksums when simulating pre-checksum saves. Existing Phase 01/02/finalization tests were retained and updated only for the intentional v4/accounting contract changes.
 
 ### Real browser QA
 
