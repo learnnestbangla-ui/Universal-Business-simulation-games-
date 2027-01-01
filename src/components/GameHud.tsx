@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Settings,
   TrendingUp,
+  Zap,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -330,6 +331,25 @@ export function GameHud({
               <ArrowUpCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </span>
             <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Upgrade</span>
+          </button>
+
+          <button type="button" onClick={() => onOpenModal('expansion')} aria-label="Office Expansion" className="clay-nav-btn flex w-14 cursor-pointer flex-col items-center rounded-2xl px-1 py-1.5 text-[#1e3a8a] sm:w-[76px]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white sm:h-7 sm:w-7"><Building2 className="h-4 w-4" /></span>
+            <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Expand</span>
+          </button>
+          <button type="button" onClick={() => onOpenModal('banking')} aria-label="Banking" className="clay-nav-btn relative hidden w-16 cursor-pointer flex-col items-center rounded-2xl px-1.5 py-2 text-[#1e3a8a] sm:flex sm:w-[76px]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-b from-[#fde047] to-[#d97706] text-white"><Wallet className="h-4 w-4" /></span>
+            <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Bank</span>
+            {(state.bank?.loans ?? []).some((l) => l.status === 'active') && <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full border-2 border-white bg-[#ef4444] px-1 text-[10px] font-extrabold text-white">!</span>}
+          </button>
+          <button type="button" onClick={() => onOpenModal('recruitment')} aria-label="Recruitment" className="clay-nav-btn relative hidden w-16 cursor-pointer flex-col items-center rounded-2xl px-1.5 py-2 text-[#1e3a8a] sm:flex sm:w-[76px]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-b from-[#4ade80] to-[#15803d] text-white"><Users className="h-4 w-4" /></span>
+            <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Recruit</span>
+          </button>
+          <button type="button" onClick={() => onOpenModal('infrastructure')} aria-label="Infrastructure" className="clay-nav-btn relative hidden w-16 cursor-pointer flex-col items-center rounded-2xl px-1.5 py-2 text-[#1e3a8a] sm:flex sm:w-[76px]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-b from-[#a78bfa] to-[#7c3aed] text-white"><Zap className="h-4 w-4" /></span>
+            <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Power</span>
+            {state.infrastructure?.active && <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full border-2 border-white bg-[#ef4444] px-1 text-[10px] font-extrabold text-white">!</span>}
           </button>
 
           <button

@@ -4,6 +4,7 @@ import { GameHud } from './components/GameHud';
 import { TitleLogoSvg } from './components/GameIcons';
 import { ManagementModals, type ModalActions } from './components/ManagementModals';
 import { Phase2Modals, type Phase2ModalActions } from './components/Phase2Modals';
+import { Phase2SystemsModals, type Phase2SystemsActions } from './components/Phase2SystemsModals';
 import { ThoughtBubblesOverlay } from './components/ThoughtBubblesOverlay';
 import { soundEngine } from './game/audio';
 import {
@@ -21,7 +22,34 @@ import {
   clearSavedGame,
   computeOfflineReport,
   createInitialGameState,
+  bankDeposit,
+  bankWithdraw,
+  buyGenerator,
+  createCustomDepartment,
+  decorateRoom,
+  demoteEmployee,
   dismissLevelUpBanner,
+  generateManagerRequests,
+  grantBonus,
+  grantLeave,
+  hireCandidate,
+  purchaseEquipment,
+  refreshCandidates,
+  rejectContractOffer,
+  relocateEquipment,
+  renovateRoom,
+  repairEquipment,
+  replaceEquipment,
+  repayLoan,
+  respondToManagerRequest,
+  sellEquipment,
+  setEmployeeSchedule,
+  startInfrastructureRepair,
+  takeLoan,
+  triggerInfrastructureFault,
+  unlockFloor,
+  unlockRoom,
+  upgradeEquipmentItem,
   expandOfficeFloor,
   fireEmployee,
   hireEmployee,
@@ -494,6 +522,38 @@ export default function App() {
       showToast(hour >= 19 || hour < 6 ? 'Switched to Night shift' : `Clock set to ${Math.floor(hour)}:00`);
       forceUiSync();
     },
+    onGrantBonus: (id) => { const r = grantBonus(stateRef.current, id); if (r.ok) { soundEngine.playCash(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onGrantLeave: (id) => { const r = grantLeave(stateRef.current, id, 2); if (r.ok) { soundEngine.playClick(); saveToLocalStorage(stateRef.current); showToast('Leave granted (2 days).'); } else if (r.error) showToast(r.error); forceUiSync(); },
+    onDemote: (id) => { const r = demoteEmployee(stateRef.current, id); if (r.ok) soundEngine.playClick(); else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onRepairEquipment: (id) => { const r = repairEquipment(stateRef.current, id); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onUpgradeEquipment: (id) => { const r = upgradeEquipmentItem(stateRef.current, id); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onReplaceEquipment: (id) => { const r = replaceEquipment(stateRef.current, id); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onSellEquipment: (id) => { const r = sellEquipment(stateRef.current, id); if (r.ok) { soundEngine.playCash(); saveToLocalStorage(stateRef.current); if (r.value) showToast(`Sold for $${r.value.toLocaleString()}`); } else if (r.error) showToast(r.error); forceUiSync(); },
+    onRespondManager: (reqId, action) => { const r = respondToManagerRequest(stateRef.current, reqId, action); if (r.ok) { soundEngine.playNotify(); saveToLocalStorage(stateRef.current); if (r.message) showToast(r.message); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onCreateDepartment: (name) => { const r = createCustomDepartment(stateRef.current, name); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); showToast(`Department ${name} created!`); } else if (r.error) showToast(r.error); forceUiSync(); },
+  };
+
+  const phase2SystemsActions: Phase2SystemsActions = {
+    onClose: actions.onClose,
+    onUnlockFloor: (floorId) => { const r = unlockFloor(stateRef.current, floorId); if (r.ok) { soundEngine.playLevelUp(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onUnlockRoom: (roomId) => { const r = unlockRoom(stateRef.current, roomId); if (r.ok) { soundEngine.playLevelUp(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onRenovateRoom: (roomId) => { const r = renovateRoom(stateRef.current, roomId); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onDecorateRoom: (roomId) => { const r = decorateRoom(stateRef.current, roomId); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onPurchaseEquipment: (idx, wsId, roomId) => { const r = purchaseEquipment(stateRef.current, idx, wsId, roomId); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onRepairEquipment: actions.onRepairEquipment,
+    onUpgradeEquipment: actions.onUpgradeEquipment,
+    onReplaceEquipment: actions.onReplaceEquipment,
+    onRelocateEquipment: (id, wsId, roomId) => { const r = relocateEquipment(stateRef.current, id, wsId, roomId); if (r.ok) soundEngine.playClick(); else if (r.error) showToast(r.error); forceUiSync(); },
+    onSellEquipment: actions.onSellEquipment,
+    onHireCandidate: (id) => { const r = hireCandidate(stateRef.current, id); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); showToast(`Hired ${r.employee?.name}!`); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onRefreshCandidates: () => { refreshCandidates(stateRef.current); soundEngine.playClick(); forceUiSync(); },
+    onBankDeposit: (a) => { const r = bankDeposit(stateRef.current, a); if (r.ok) { soundEngine.playCash(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onBankWithdraw: (a) => { const r = bankWithdraw(stateRef.current, a); if (r.ok) { soundEngine.playCash(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onTakeLoan: (a) => { const r = takeLoan(stateRef.current, a); if (r.ok) { soundEngine.playCash(); saveToLocalStorage(stateRef.current); showToast('Loan disbursed to cash.'); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onRepayLoan: (loanId, a) => { const r = repayLoan(stateRef.current, loanId, a); if (r.ok) { soundEngine.playClick(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onStartRepair: () => { const r = startInfrastructureRepair(stateRef.current); if (r.ok) { soundEngine.playUpgrade(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onBuyGenerator: () => { const r = buyGenerator(stateRef.current); if (r.ok) { soundEngine.playLevelUp(); saveToLocalStorage(stateRef.current); } else { soundEngine.playError(); if (r.error) showToast(r.error); } forceUiSync(); },
+    onTriggerFault: (kind) => { const r = triggerInfrastructureFault(stateRef.current, kind); if (r.ok) soundEngine.playEvent(); forceUiSync(); },
   };
 
   const phase2Actions: Phase2ModalActions = {
@@ -700,6 +760,12 @@ export default function App() {
             state={state}
             activeModal={activeModal}
             actions={phase2Actions}
+          />
+
+          <Phase2SystemsModals
+            state={state}
+            activeModal={activeModal}
+            actions={phase2SystemsActions}
           />
         </>
       )}

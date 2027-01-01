@@ -445,7 +445,7 @@ export class OfficeSceneController {
     }
   }
 
-  private updateDayNightLighting(hour: number) {
+  private updateDayNightLighting(hour: number, outageDim = false) {
     // Smooth lighting transitions across Morning / Day / Sunset / Night
     let nightFactor = 0;
     let sunsetFactor = 0;
@@ -469,9 +469,9 @@ export class OfficeSceneController {
     _curSun.copy(_sunDay).lerp(_sunNight, nightFactor);
     if (sunsetFactor > 0.01) _curSun.lerp(_sunSunset, sunsetFactor * 0.75);
     this.sunLight.color.copy(_curSun);
-    this.sunLight.intensity = THREE.MathUtils.lerp(1.25, 0.22, nightFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.85, 0.2, nightFactor);
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.72, 0.16, nightFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(1.25, 0.22, nightFactor) * (outageDim ? 0.35 : 1);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.85, 0.2, nightFactor) * (outageDim ? 0.4 : 1);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.72, 0.16, nightFactor) * (outageDim ? 0.4 : 1);
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.02, 0.78, nightFactor);
     this.nightFillLight.intensity = THREE.MathUtils.lerp(0.0, 2.8, nightFactor);
 
@@ -656,7 +656,7 @@ export class OfficeSceneController {
     });
 
     // 3. Server room blinking LEDs (red/amber alarm pulse during server_outage event!)
-    const outage = state.activeEvents.some((e) => !e.resolved && e.kind === 'server_outage');
+    const outage = state.activeEvents.some((e) => !e.resolved && e.kind === 'server_outage') || Boolean(state.infrastructure?.active);
     this.plantSet.serverLedMats.forEach((mat, idx) => {
       const pulse = 0.5 + 0.5 * Math.sin(nowSec * (outage ? 10 : 3.2) + idx * 1.4);
       if (outage) {
@@ -704,7 +704,7 @@ export class OfficeSceneController {
     const state = this.cb.getState();
     this.syncEntities(state);
     this.updateCameraTransform(dt);
-    this.updateDayNightLighting(state.clock.hour);
+    this.updateDayNightLighting(state.clock.hour, Boolean(state.infrastructure?.active && !state.infrastructure.generatorOwned));
     this.animateEnvironment(state, now / 1000, dt);
     this.animateCharacters(state, now / 1000);
     this.broadcastBubbles(state, dt);

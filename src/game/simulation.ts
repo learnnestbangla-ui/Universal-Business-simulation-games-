@@ -25,6 +25,14 @@ import {
   SPIN_DIAMOND_COST,
   TASK_TEMPLATES,
   TRAIN_COST,
+  BONUS_AMOUNT,
+  ELECTRICITY_RATE_PER_KWH,
+  EQUIPMENT_CATALOG,
+  GENERATOR_COST,
+  INITIAL_FLOORS,
+  INITIAL_ROOMS,
+  LOAN_DAILY_RATE,
+  OFFICE_HOLIDAYS,
   getBranchUpgradeCost,
   getChairUpgradeCost,
   getComputerUpgradeCost,
@@ -34,7 +42,18 @@ import {
 import { findPath } from './pathfinding';
 import type {
   ActiveGameEvent,
+  BankAccount,
   BusinessContract,
+  CandidateProfile,
+  EmployeeTier,
+  EquipmentItem,
+  FinancialSnapshot,
+  InfrastructureState,
+  ManagerRequest,
+  OfficeFloor,
+  OfficeRoom,
+  OutageKind,
+  ShiftPattern,
   CityProperty,
   DepartmentId,
   Employee,
@@ -166,7 +185,221 @@ export function calculateEmployeeProductivity(state: GameState, emp: Employee): 
     (state.officeUpgrades.powerLevel - 1) * 0.04 +
     (state.officeUpgrades.meetingRoomLevel - 1) * 0.03;
   const { productivityMul } = getActiveEventMultipliers(state);
-  return Math.round(clamp(skillMul * equipMul * energyMul * happyMul * deptMul * officeMul * productivityMul * 100, 20, 320));
+  const equipBonus = getWorkstationEquipmentBonus(state, ws?.id ?? emp.assignedWorkstationId);
+  const roomBonus = getRoomProductivityBonus(state, emp.departmentId);
+  const motivationMul = 0.85 + ((emp.motivation ?? 70) / 100) * 0.3;
+  const outageMul = getOutageProductivityMultiplier(state, ws?.id ?? emp.assignedWorkstationId);
+  return Math.round(clamp(skillMul * equipMul * energyMul * happyMul * deptMul * officeMul * productivityMul * motivationMul * outageMul * (1 + equipBonus + roomBonus) * 100, 5, 320));
+}
+
+
+// ---------- Phase 02 helpers (rooms, equipment, infrastructure, profiles) ----------
+export function getRoomByKind(state: GameState, kind: OfficeRoom['kind']): OfficeRoom | undefined {
+  return (state.rooms ?? []).find((r) => r.kind === kind);
+}
+export function isRoomUnlocked(state: GameState, kind: OfficeRoom['kind']): boolean {
+  return Boolean(getRoomByKind(state, kind)?.unlocked);
+}
+export function getRoomProductivityBonus(state: GameState, departmentId?: string): number {
+  let bonus = 0;
+  const meeting = getRoomByKind(state, 'meeting');
+  if (meeting?.unlocked) bonus += (meeting.level - 1) * 0.02 + meeting.decorationLevel * 0.005;
+  const rnd = getRoomByKind(state, 'rnd');
+  if (rnd?.unlocked && departmentId === 'rnd') bonus += 0.08 + (rnd.level - 1) * 0.03;
+  const server = getRoomByKind(state, 'server');
+  if (server?.unlocked && (departmentId === 'it' || departmentId === 'development')) bonus += (server.level - 1) * 0.02;
+  const exec = getRoomByKind(state, 'executive');
+  if (exec?.unlocked && departmentId === 'management') bonus += 0.02 + (exec.level - 1) * 0.02;
+  return bonus;
+}
+export function getWorkstationEquipmentBonus(state: GameState, workstationId: string | null | undefined): number {
+  if (!workstationId) return 0;
+  let bonus = 0;
+  for (const eq of state.equipment ?? []) {
+    if (eq.workstationId !== workstationId || eq.broken) continue;
+    const condMul = eq.condition / 100;
+    bonus += (eq.productivityBonus + eq.upgradeLevel * 0.02) * condMul;
+  }
+  return Math.min(0.45, bonus);
+}
+export function getWorkstationComfortBonus(state: GameState, workstationId: string | null | undefined): number {
+  if (!workstationId) return 0;
+  let bonus = 0;
+  for (const eq of state.equipment ?? []) {
+    if (eq.workstationId !== workstationId || eq.broken) continue;
+    bonus += eq.comfortBonus * (eq.condition / 100);
+  }
+  return Math.min(0.5, bonus);
+}
+export function calculatePowerConsumptionWatts(state: GameState): number {
+  let watts = 0;
+  // Server room base load scales with its level
+  const serverLevel = getRoomByKind(state, 'server')?.level ?? 1;
+  watts += 300 * serverLevel;
+  for (const ws of state.workstations) {
+    if (!ws.unlocked) continue;
+    watts += ws.computerLevel * 140 + ws.deskLevel * 15;
+  }
+  for (const eq of state.equipment ?? []) {
+    if (!eq.broken) watts += eq.energyWatts;
+  }
+  if ((state.infrastructure?.generatorOwned)) watts += 0; // generator capability is not a load
+  return Math.round(watts);
+}
+export function getOutageProductivityMultiplier(state: GameState, workstationId?: string | null): number {
+  const infra = state.infrastructure;
+  if (!infra?.active) return 1;
+  const gen = infra.generatorOwned ? 0.55 : 1;
+  if (infra.outageKind === 'computer_breakdown') {
+    return workstationId && infra.workstationId === workstationId ? 0.25 * gen + (infra.generatorOwned ? 0.35 : 0) : 1;
+  }
+  if (infra.outageKind === 'server_failure' || infra.outageKind === 'network_failure') return 0.55 * gen + (infra.generatorOwned ? 0.3 : 0);
+  return 0.3 * gen + (infra.generatorOwned ? 0.3 : 0); // full power outage: PCs stop
+}
+export function isHolidayDay(state: GameState): boolean {
+  return (state.holidays ?? []).includes(state.clock.day);
+}
+export function isWeekendDay(day: number): boolean {
+  const dow = ((Math.floor(day) - 1) % 7 + 7) % 7; // Day1 = Monday
+  return dow >= 5;
+}
+export function isEmployeeWorkDay(state: GameState, emp: Employee): boolean {
+  if (isHolidayDay(state)) return false;
+  if (isWeekendDay(state.clock.day)) return Boolean(emp.weekendShift || emp.shiftPattern === 'weekend');
+  return true;
+}
+export function defaultBank(): BankAccount { return { balance: 0, loans: [], totalInterestPaid: 0 }; }
+export function defaultInfrastructure(): InfrastructureState {
+  return { outageKind: 'none', active: false, workstationId: null, startedDay: 0, repairProgress: 0, repairing: false, repairCost: 0, generatorOwned: false, lastConsumptionKwh: 0, lastBill: 0 };
+}
+export function makeEquipment(state: GameState, tplIdx: number, workstationId: string | null, roomId: string | null = null): EquipmentItem {
+  const tpl = EQUIPMENT_CATALOG[Math.max(0, tplIdx % EQUIPMENT_CATALOG.length)];
+  return { id: nextId(state, 'eq'), name: tpl.name, category: tpl.category, workstationId, roomId, quality: tpl.quality, condition: 100, upgradeLevel: 0, energyWatts: tpl.energyWatts, productivityBonus: tpl.productivityBonus, comfortBonus: tpl.comfortBonus, purchaseCost: tpl.purchaseCost, maintenancePerDay: tpl.maintenancePerDay, broken: false };
+}
+export function seedInitialEquipment(state: GameState) {
+  // One modest item per starting desk so bonuses exist but stay small (regression-safe).
+  const map: Record<string, number> = { ws_1: 0, ws_2: 3, ws_3: 0, ws_4: 0, ws_5: 3, ws_6: 0, ws_7: 1, ws_8: 0, ws_ceo: 4 };
+  for (const [wsId, idx] of Object.entries(map)) state.equipment!.push(makeEquipment(state, idx, wsId));
+  state.equipment!.push(makeEquipment(state, 8, null, 'room_server')); // network rack
+  state.equipment!.push(makeEquipment(state, 10, null, 'room_kitchen')); // espresso machine (kitchen)
+  state.equipment!.push(makeEquipment(state, 13, null, 'room_kitchen')); // water dispenser
+}
+export function normalizeEmployeeProfile(emp: Employee, seed = 0) {
+  emp.age = emp.age ?? 24 + ((seed * 7 + emp.name.length * 3) % 28);
+  emp.education = emp.education ?? ['BSc Computer Science','MBA Business','BBA Marketing','BEng Engineering','BA Psychology','Certified Professional'][seed % 6];
+  emp.personality = emp.personality ?? ['Analytical','Creative','Collaborative','Driven','Calm','Ambitious'][seed % 6];
+  emp.tier = emp.tier ?? (emp.isManager ? 'Department Manager' : seed % 5 === 0 ? 'Senior' : 'Regular');
+  emp.skills = emp.skills ?? { technical: emp.skill, communication: Math.max(20, emp.skill - 8), leadership: emp.isManager ? emp.skill : Math.max(10, emp.skill - 25), creativity: Math.max(20, emp.skill - 5) };
+  emp.motivation = emp.motivation ?? clamp(Math.round(emp.happiness * 0.7 + emp.skill * 0.3), 10, 100);
+  emp.careerSatisfaction = emp.careerSatisfaction ?? clamp(Math.round(emp.happiness), 10, 100);
+  emp.workEthic = emp.workEthic ?? clamp(55 + (seed % 4) * 10, 30, 98);
+  emp.potential = emp.potential ?? clamp(60 + (seed % 5) * 7, 30, 100);
+  emp.experienceYears = emp.experienceYears ?? Math.max(1, Math.round((emp.skill - 30) / 8) + (emp.isManager ? 3 : 0));
+  emp.managerId = emp.managerId ?? null;
+  emp.relationships = emp.relationships ?? {};
+  emp.workHistory = emp.workHistory ?? [`Joined as ${emp.position}`];
+  emp.shiftPattern = emp.shiftPattern ?? 'standard';
+  emp.weekendShift = emp.weekendShift ?? false;
+  emp.overtimeApproved = emp.overtimeApproved ?? false;
+  emp.leaveUntilDay = emp.leaveUntilDay ?? 0;
+  emp.totalSalaryEarned = emp.totalSalaryEarned ?? 0;
+  emp.needs.thirst = emp.needs.thirst ?? 25;
+  emp.needs.comfort = emp.needs.comfort ?? 60;
+  emp.needs.hygiene = emp.needs.hygiene ?? 70;
+  emp.needs.recreation = emp.needs.recreation ?? 60;
+}
+let _phase2TickGuard = 0;
+export function ensurePhase2Light(state: GameState) {
+  // Cheap guard called from AI every tick: full ensure only when a field is missing.
+  if (!state.rooms || !state.equipment || !state.bank || !state.infrastructure || !state.candidates) ensurePhase2(state);
+  _phase2TickGuard++;
+}
+export function ensurePhase2(state: GameState): GameState {
+  if (!state.rooms || state.rooms.length === 0) state.rooms = JSON.parse(JSON.stringify(INITIAL_ROOMS)) as OfficeRoom[];
+  if (!state.floors || state.floors.length === 0) state.floors = JSON.parse(JSON.stringify(INITIAL_FLOORS)) as OfficeFloor[];
+  if (state.floorExpanded) { const f = state.floors.find((x) => x.id === 'floor_2'); if (f) f.unlocked = true; }
+  if (!state.equipment) state.equipment = [];
+  if (!state.candidates || state.candidates.length === 0) state.candidates = seedCandidates(state);
+  if (!state.managerRequests) state.managerRequests = [];
+  if (!state.bank) state.bank = defaultBank();
+  if (!state.infrastructure) state.infrastructure = defaultInfrastructure();
+  if (!state.financialHistory) state.financialHistory = [];
+  if (!state.holidays) state.holidays = [...OFFICE_HOLIDAYS];
+  if (state.customDepartmentCounter === undefined) state.customDepartmentCounter = 0;
+  // Ensure new departments exist on migrated saves
+  const extra: Record<string, any> = {
+    it: { id: 'it', name: 'IT & Infrastructure', color: '#0ea5e9', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.09, budgetPct: 100, kind: 'it', description: 'Servers, networks and staff devices.' },
+    rnd: { id: 'rnd', name: 'Research & Development', color: '#8b5cf6', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.07, budgetPct: 100, kind: 'rnd', description: 'Product research and innovation sprints.' },
+    support: { id: 'support', name: 'Customer Support', color: '#14b8a6', managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.06, budgetPct: 100, kind: 'support', description: 'Client care, tickets and retention.' },
+  };
+  for (const [id, def] of Object.entries(extra)) if (!(state.departments as any)[id]) (state.departments as any)[id] = { ...def };
+  // Ensure floor-2 workstations exist on migrated saves
+  for (const def of INITIAL_WORKSTATIONS) {
+    if (!state.workstations.some((w) => w.id === def.id)) state.workstations.push({ ...def, deskPos: { ...def.deskPos }, chairPos: { ...def.chairPos }, standPos: { ...def.standPos } });
+  }
+  state.employees.forEach((e, i) => normalizeEmployeeProfile(e, i));
+  return state;
+}
+const CANDIDATE_NAMES = ['Aisha Rahman','Felix Grant','Nadia Islam','Marco Rossi','Priya Sharma','Jonas Weber','Lena Fischer','Omar Farouk','Grace Liu','Hassan Ali','Emma Novak','Diego Fuentes','Yuki Tanaka','Sara Lindqvist','Arif Chowdhury','Mia Thompson'];
+const CANDIDATE_ROLES: Record<string, string[]> = {
+  development: ['Frontend Developer','Backend Engineer','QA Engineer','Full-stack Developer'],
+  marketing: ['Growth Marketer','Brand Designer','Content Strategist'],
+  finance: ['Accountant','Budget Analyst','Finance Associate'],
+  sales: ['Account Executive','Sales Associate','Business Developer'],
+  hr: ['HR Coordinator','Talent Specialist','People Partner'],
+  operations: ['Ops Coordinator','Logistics Analyst','Process Specialist'],
+  it: ['IT Support Engineer','Network Administrator','Systems Engineer'],
+  rnd: ['Research Scientist','Product Researcher','Innovation Fellow'],
+  support: ['Support Specialist','Customer Success Rep','Helpdesk Agent'],
+  management: ['Operations Manager','Team Lead','Executive Assistant'],
+};
+export function seedCandidates(state: GameState): CandidateProfile[] {
+  const tiers: Array<{ tier: EmployeeTier; skill: [number, number]; salary: [number, number]; hire: number; exp: [number, number] }> = [
+    { tier: 'Junior', skill: [28, 45], salary: [520, 700], hire: 1800, exp: [0, 2] },
+    { tier: 'Regular', skill: [46, 62], salary: [720, 980], hire: 3200, exp: [2, 5] },
+    { tier: 'Senior', skill: [63, 78], salary: [1000, 1350], hire: 4800, exp: [5, 9] },
+    { tier: 'Specialist', skill: [68, 85], salary: [1150, 1550], hire: 5600, exp: [6, 11] },
+    { tier: 'Team Leader', skill: [70, 84], salary: [1250, 1650], hire: 6200, exp: [7, 12] },
+    { tier: 'Department Manager', skill: [76, 90], salary: [1500, 2000], hire: 8000, exp: [9, 15] },
+    { tier: 'Executive', skill: [85, 98], salary: [2000, 2800], hire: 12000, exp: [12, 20] },
+  ];
+  const deptIds = ['development','marketing','finance','sales','hr','operations','it','rnd','support','management'];
+  const out: CandidateProfile[] = [];
+  for (let i = 0; i < 8; i++) {
+    const t = tiers[(state.nextIdCounter + i) % tiers.length];
+    const deptId = deptIds[(state.nextIdCounter + i) % deptIds.length];
+    const roles = CANDIDATE_ROLES[deptId] ?? ['Specialist'];
+    const role = roles[(state.nextIdCounter + i) % roles.length];
+    const rnd = (n: number) => ((state.nextIdCounter * 31 + i * 97 + n * 13) % 100) / 100;
+    const skill = Math.round(t.skill[0] + rnd(1) * (t.skill[1] - t.skill[0]));
+    const salary = Math.round(t.salary[0] + rnd(2) * (t.salary[1] - t.salary[0]));
+    out.push({
+      id: nextId(state, 'cand'), name: CANDIDATE_NAMES[(state.nextIdCounter + i * 3) % CANDIDATE_NAMES.length],
+      age: Math.round(21 + rnd(3) * 24), role, departmentId: deptId, tier: t.tier,
+      experienceYears: Math.round(t.exp[0] + rnd(4) * (t.exp[1] - t.exp[0])),
+      skill, skills: { technical: skill, communication: clamp(skill - 6 + Math.round(rnd(5) * 14), 10, 99), leadership: clamp(Math.round(skill * (t.tier === 'Department Manager' || t.tier === 'Executive' || t.tier === 'Team Leader' ? 0.9 : 0.4)), 5, 99), creativity: clamp(skill - 3 + Math.round(rnd(6) * 10), 10, 99) },
+      education: ['BSc','MSc','MBA','BBA','BEng','Professional Certificate'][(state.nextIdCounter + i) % 6] + [' Computer Science',' Business',' Engineering',' Marketing',' Data Science',' Design'][(state.nextIdCounter + i) % 6],
+      salaryExpectation: salary, hireCost: t.hire, personality: ['Analytical','Creative','Collaborative','Driven','Calm','Ambitious','Pragmatic'][(state.nextIdCounter + i) % 7],
+      potential: clamp(Math.round(55 + rnd(7) * 45), 30, 100), happiness: clamp(Math.round(65 + rnd(8) * 30), 40, 99), workEthic: clamp(Math.round(50 + rnd(9) * 48), 30, 99),
+      appearance: { ...CHARACTER_APPEARANCES[(state.nextIdCounter + i) % CHARACTER_APPEARANCES.length] },
+      availableUntilDay: state.clock.day + 3, status: 'available',
+      strengths: [role + ' expertise', 'work ethic ' + clamp(Math.round(50 + rnd(9) * 48), 30, 99) + '/100'],
+      weaknesses: [skill < 55 ? 'Limited experience' : 'Premium salary expectation', 'New to our culture'],
+    });
+  }
+  return out;
+}
+export function refreshCandidates(state: GameState) {
+  state.candidates = seedCandidates(state);
+  for (const c of state.candidates) c.availableUntilDay = state.clock.day + 3;
+}
+export function recordSocialInteraction(state: GameState, a: Employee, b: Employee, positive: boolean) {
+  a.relationships = a.relationships ?? {}; b.relationships = b.relationships ?? {};
+  const delta = positive ? 4 : -5;
+  a.relationships[b.id] = clamp((a.relationships[b.id] ?? 50) + delta, 0, 100);
+  b.relationships[a.id] = clamp((b.relationships[a.id] ?? 50) + delta, 0, 100);
+  if (positive) { a.happiness = clamp(a.happiness + 3, 0, 100); b.happiness = clamp(b.happiness + 3, 0, 100); }
+  else { a.happiness = clamp(a.happiness - 4, 0, 100); b.happiness = clamp(b.happiness - 4, 0, 100); }
 }
 
 export function calculateTotalAssets(state: GameState): number {
@@ -186,7 +419,10 @@ export function calculateTotalAssets(state: GameState): number {
     .filter((p) => p.owned && !p.isHeadquarters)
     .reduce((acc, p) => acc + Math.round(p.purchaseCost * (1 + (p.branchLevel - 1) * 0.45)), 0);
   const floorBonus = state.floorExpanded ? FLOOR_EXPANSION_COST : 0;
-  return Math.round(Math.max(0, state.cash) + equipValue + upgradeSum * 3400 + propertyValue + floorBonus);
+  const equipmentValue = (state.equipment ?? []).reduce((acc, eq) => acc + Math.round(eq.purchaseCost * (eq.condition / 100) * (1 + eq.upgradeLevel * 0.3)), 0);
+  const roomValue = (state.rooms ?? []).filter((r) => r.unlocked).reduce((acc, r) => acc + r.unlockCost + r.level * 4000 + r.decorationLevel * 1500, 0);
+  const bankCash = state.bank?.balance ?? 0;
+  return Math.round(Math.max(0, state.cash) + bankCash + equipValue + roomValue + upgradeSum * 3400 + propertyValue + floorBonus);
 }
 
 export function calculateOfficeValuation(state: GameState): number {
@@ -197,7 +433,7 @@ export function calculateOfficeValuation(state: GameState): number {
     .reduce((acc, p) => acc + getBranchDailyIncome(p) * 3, 0);
   return Math.max(
     10000,
-    Math.round(assets + staffValue + branchBonus + state.totalRevenue * 0.55 + state.investorCapital * 0.25 - state.liabilities)
+    Math.round(assets + staffValue + branchBonus + state.totalRevenue * 0.55 + state.investorCapital * 0.25 - state.liabilities - (state.bank?.loans ?? []).reduce((a,l)=>a+(l.status==='active'?l.remaining:0),0))
   );
 }
 
@@ -218,6 +454,8 @@ export function calculateDailyNetProjection(state: GameState): {
   deptOverhead: number;
   branchIncome: number;
   branchExpense: number;
+  electricity: number;
+  maintenance: number;
 } {
   const payroll = state.employees.reduce((acc, e) => acc + e.salaryPerDay, 0);
   const rent = state.dailyOfficeRent;
@@ -228,7 +466,10 @@ export function calculateDailyNetProjection(state: GameState): {
     branchIncome += getBranchDailyIncome(p);
     branchExpense += getBranchDailyExpense(p);
   }
-  return { payroll, rent, deptOverhead, branchIncome, branchExpense };
+  const electricity = Math.round((calculatePowerConsumptionWatts(state) / 1000) * 10 * ELECTRICITY_RATE_PER_KWH);
+  let maintenance = (state.equipment ?? []).reduce((a, eq) => a + (eq.broken ? 0 : eq.maintenancePerDay), 0);
+  if (isRoomUnlocked(state, 'storage')) maintenance = Math.round(maintenance * 0.8);
+  return { payroll, rent, deptOverhead, branchIncome, branchExpense, electricity, maintenance };
 }
 
 export function calculateIncomePerSec(state: GameState): number {
@@ -521,7 +762,20 @@ export function createInitialGameState(): GameState {
     lastDailyReportDay: 0,
     lastInvestorCheckDay: 0,
     lastEventHour: 9,
+    rooms: JSON.parse(JSON.stringify(INITIAL_ROOMS)) as OfficeRoom[],
+    floors: JSON.parse(JSON.stringify(INITIAL_FLOORS)) as OfficeFloor[],
+    equipment: [],
+    candidates: [],
+    managerRequests: [],
+    bank: defaultBank(),
+    infrastructure: defaultInfrastructure(),
+    financialHistory: [],
+    holidays: [...OFFICE_HOLIDAYS],
+    customDepartmentCounter: 0,
   };
+  seedInitialEquipment(state);
+  state.candidates = seedCandidates(state);
+  state.employees.forEach((e, i) => normalizeEmployeeProfile(e, i));
 
   // Seed 3 initial available contracts matching active departments
   state.contracts.push(spawnContractFromPool(state, 0));
@@ -634,8 +888,13 @@ export function createInitialGameState(): GameState {
     body: 'We have a Mobile Dashboard Launch contract open for your Development team. Open Contracts to review deadlines and accept.',
     linkedContractId: state.contracts[0]?.id,
   });
-
-  return state;
+  state.employees.forEach((e, i) => normalizeEmployeeProfile(e, i));
+  // Wire manager relationships: each department member reports to dept manager if any
+  for (const emp of state.employees) {
+    const mgr = state.departments[emp.departmentId]?.managerId;
+    emp.managerId = mgr && mgr !== emp.id ? mgr : null;
+  }
+  return ensurePhase2(state);
 }
 
 export interface SimulationEvents {
@@ -798,8 +1057,10 @@ function advanceContractsForTask(state: GameState, deptId: DepartmentId, events:
 }
 
 function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: SimulationEvents) {
+  ensurePhase2Light(state);
   const hour = state.clock.hour;
-  const isWorkHours = hour >= emp.scheduleStartHour && hour < emp.scheduleEndHour;
+  const onLeave = (emp.leaveUntilDay ?? 0) >= state.clock.day;
+  const isWorkHours = hour >= emp.scheduleStartHour && hour < emp.scheduleEndHour && !onLeave && isEmployeeWorkDay(state, emp);
   const isLunchHour = hour >= 12.0 && hour < 13.0;
   const ws = state.workstations.find((w) => w.id === emp.assignedWorkstationId);
 
@@ -814,6 +1075,12 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
     emp.needs.hunger = clamp(emp.needs.hunger + dt * 0.55, 0, 100);
     emp.needs.bladder = clamp(emp.needs.bladder + dt * 0.62, 0, 100);
     emp.needs.social = clamp(emp.needs.social - dt * 0.35, 0, 100);
+    emp.needs.thirst = clamp((emp.needs.thirst ?? 25) + dt * 0.5, 0, 100);
+    emp.needs.hygiene = clamp((emp.needs.hygiene ?? 70) - dt * 0.18, 0, 100);
+    emp.needs.recreation = clamp((emp.needs.recreation ?? 60) - dt * 0.22, 0, 100);
+    const comfortTarget = clamp(45 + (ws ? (ws.chairLevel + ws.deskLevel) * 6 : 0) + getWorkstationComfortBonus(state, ws?.id) * 60 + (state.officeUpgrades.loungeLevel - 1) * 6, 0, 100);
+    emp.needs.comfort = clamp((emp.needs.comfort ?? 60) + (comfortTarget - (emp.needs.comfort ?? 60)) * dt * 0.15, 0, 100);
+    emp.motivation = clamp(Math.round((emp.motivation ?? 70) + (emp.happiness - 65) * dt * 0.02), 5, 100);
     const stressDelta = emp.state === 'working' ? 0.35 : -0.65;
     emp.needs.stress = clamp(emp.needs.stress + dt * stressDelta, 0, 100);
 
@@ -828,7 +1095,11 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
         (emp.needs.energy < 30 ? 18 : 0) -
         (emp.needs.hunger > 75 ? 16 : 0) -
         (emp.needs.bladder > 80 ? 20 : 0) -
-        (emp.needs.stress > 70 ? 15 : 0),
+        (emp.needs.stress > 70 ? 15 : 0) -
+        ((emp.needs.thirst ?? 0) > 75 ? 10 : 0) -
+        ((emp.needs.comfort ?? 60) < 35 ? 8 : 0) -
+        ((emp.needs.hygiene ?? 70) < 30 ? 8 : 0) -
+        ((emp.needs.recreation ?? 60) < 25 ? 7 : 0),
       10,
       100
     );
@@ -929,6 +1200,12 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
           } else if (nextState === 'meeting_manager') {
             emp.stateTimer = 4.6;
             setBubble(emp, 'Team strategy sync!', 'speech', 'chart', 4.5);
+          } else if (nextState === 'drinking_water') {
+            emp.stateTimer = 3.2;
+            setBubble(emp, 'Refreshing water!', 'thought', 'coffee', 3.5);
+          } else if (nextState === 'relaxing') {
+            emp.stateTimer = 5.0;
+            setBubble(emp, 'Lounge break...', 'thought', 'chat', 4);
           } else {
             emp.stateTimer = 3.5;
           }
@@ -981,6 +1258,19 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
         startWalkingTo(state, emp, OFFICE_POINTS.restroomInside, 'using_restroom');
         return;
       }
+      if ((emp.needs.thirst ?? 0) >= 80) {
+        setBubble(emp, 'Need water!', 'thought', 'coffee', 4);
+        startWalkingTo(state, emp, OFFICE_POINTS.waterCooler, 'drinking_water');
+        return;
+      }
+      if ((emp.needs.recreation ?? 60) <= 22 && isRoomUnlocked(state, 'lounge')) {
+        setBubble(emp, 'Need a lounge break!', 'thought', 'chat', 4);
+        startWalkingTo(state, emp, OFFICE_POINTS.loungeSpotA, 'relaxing');
+        return;
+      }
+      if (state.infrastructure?.active && !emp.bubble) {
+        setBubble(emp, state.infrastructure.generatorOwned ? 'Generator running...' : 'Power outage!', 'complaint', 'alert', 4);
+      }
       if (emp.needs.energy <= 24) {
         setBubble(emp, 'Need coffee!', 'thought', 'coffee', 4);
         startWalkingTo(state, emp, OFFICE_POINTS.coffeeBar, 'drinking_coffee');
@@ -1000,6 +1290,8 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
         } else {
           const spot = OFFICE_POINTS.chatSpots[idx];
           setBubble(emp, 'Quick chat!', 'speech', 'chat', 4);
+          const nearest = state.employees.filter((e) => e.id !== emp.id && e.state !== 'off_duty').sort((a2, b2) => Math.hypot(a2.position2D.x - spot.x, a2.position2D.z - spot.z) - Math.hypot(b2.position2D.x - spot.x, b2.position2D.z - spot.z))[0];
+          emp.conversationPartnerId = nearest?.id ?? null;
           startWalkingTo(state, emp, spot, 'gossiping');
         }
         return;
@@ -1106,6 +1398,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       emp.stateTimer -= dt;
       const rrBonus = 1 + (state.officeUpgrades.restroomLevel - 1) * 0.25;
       emp.needs.bladder = clamp(emp.needs.bladder - dt * 28 * rrBonus, 0, 100);
+      emp.needs.hygiene = clamp((emp.needs.hygiene ?? 70) + dt * 18 * rrBonus, 0, 100);
       if (emp.stateTimer <= 0) {
         if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
         else emp.state = 'finding_workstation';
@@ -1122,12 +1415,44 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
         setBubble(emp, 'Great teamwork!', 'speech', 'chat', 3.5);
       }
       if (emp.stateTimer <= 0) {
+        if (emp.conversationPartnerId) {
+          const partner = state.employees.find((e) => e.id === emp.conversationPartnerId);
+          if (partner) recordSocialInteraction(state, emp, partner, emp.needs.stress < 75);
+        }
         emp.conversationPartnerId = null;
         if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
         else emp.state = 'finding_workstation';
       }
       return;
     }
+
+    case 'drinking_water': {
+      emp.stateTimer -= dt;
+      emp.needs.thirst = clamp((emp.needs.thirst ?? 25) - dt * 22, 0, 100);
+      emp.needs.hygiene = clamp((emp.needs.hygiene ?? 70) + dt * 4, 0, 100);
+      if (emp.stateTimer <= 0) {
+        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        else emp.state = 'finding_workstation';
+      }
+      return;
+    }
+
+    case 'relaxing': {
+      emp.stateTimer -= dt;
+      const loungeBonus = 1 + (state.officeUpgrades.loungeLevel - 1) * 0.3 + (getRoomByKind(state, 'lounge')?.level ?? 1) * 0.1;
+      emp.needs.recreation = clamp((emp.needs.recreation ?? 60) + dt * 14 * loungeBonus, 0, 100);
+      emp.needs.social = clamp(emp.needs.social + dt * 8, 0, 100);
+      emp.needs.stress = clamp(emp.needs.stress - dt * 10, 0, 100);
+      emp.needs.energy = clamp(emp.needs.energy + dt * 3, 0, 100);
+      if (emp.stateTimer <= 0) {
+        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        else emp.state = 'finding_workstation';
+      }
+      return;
+    }
+
+    case 'on_leave':
+      return;
 
     case 'taking_break':
     case 'checking_phone':
@@ -1401,6 +1726,7 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
       emp.lastPaidDay = state.clock.day;
       const dept = state.departments[emp.departmentId];
       if (dept) dept.expensesTotal += emp.salaryPerDay;
+      emp.totalSalaryEarned = (emp.totalSalaryEarned ?? 0) + emp.salaryPerDay;
     }
   }
   const rent = state.dailyOfficeRent;
@@ -1468,6 +1794,87 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
         branchExpense
       );
     }
+  }
+
+
+  // 2b. Phase 02 daily infrastructure, equipment, loans & financial snapshot
+  ensurePhase2Light(state);
+  const prevDay = state.clock.day - 1;
+  const projNow = calculateDailyNetProjection(state);
+  const electricityBill = projNow.electricity;
+  const equipmentMaintenance = projNow.maintenance;
+  let loanInterestToday = 0;
+  if (state.bank) {
+    for (const loan of state.bank.loans) {
+      if (loan.status !== 'active') continue;
+      const interest = Math.round(loan.remaining * loan.dailyRate);
+      loanInterestToday += interest;
+      loan.remaining += interest;
+      state.bank.totalInterestPaid += interest;
+      if (interest > 0) {
+        const pay = Math.min(state.cash, interest);
+        state.cash -= pay;
+        state.totalExpenses += interest;
+        if (pay > 0) addLedger(state, nextId(state, 'tx_int'), 'expense', 'Loan Interest', `Daily interest on loan ${loan.id}`, pay);
+        if (interest > pay) state.liabilities += interest - pay;
+      }
+    }
+  }
+  state.infrastructure!.lastConsumptionKwh = Math.round((calculatePowerConsumptionWatts(state) / 1000) * 10);
+  state.infrastructure!.lastBill = electricityBill;
+  {
+    const bills = electricityBill + equipmentMaintenance;
+    if (bills > 0) {
+      const paidBills = Math.min(state.cash, bills);
+      state.cash -= paidBills;
+      if (bills > paidBills) state.liabilities += bills - paidBills;
+      state.totalExpenses += bills;
+    }
+    if (electricityBill > 0) addLedger(state, nextId(state, 'tx_elec'), 'expense', 'Electricity', `Day ${prevDay} power bill (${state.infrastructure!.lastConsumptionKwh} kWh)`, electricityBill);
+    if (equipmentMaintenance > 0) addLedger(state, nextId(state, 'tx_mnt'), 'expense', 'Equipment Maintenance', `Day ${prevDay} equipment upkeep${isRoomUnlocked(state, 'storage') ? ' (storage discount)' : ''}`, equipmentMaintenance);
+  }
+  // Equipment degradation from actual daily usage
+  for (const eq of state.equipment ?? []) {
+    let wear = 0.7;
+    if (eq.workstationId) {
+      const occ = state.employees.find((e) => e.assignedWorkstationId === eq.workstationId);
+      wear = occ ? 2.2 : 0.6;
+    }
+    eq.condition = clamp(Math.round((eq.condition - wear) * 10) / 10, 0, 100);
+    if (eq.condition <= 5 && !eq.broken) {
+      eq.broken = true;
+      pushMessage(state, { senderName: 'Facilities', senderRole: 'Infrastructure Alert', category: 'manager', subject: `${eq.name} Broken`, body: `${eq.name} condition reached ${eq.condition}%. Repair it from the Upgrades / Infrastructure panel.` });
+    }
+  }
+  for (const ws of state.workstations) {
+    const occ = state.employees.find((e) => e.assignedWorkstationId === ws.id);
+    if (occ) ws.condition = clamp(Math.round((ws.condition - 0.8) * 10) / 10, 0, 100);
+  }
+  // Financial snapshot derived from ledger + today's computed bills
+  {
+    const revPrev = state.ledger.filter((l) => l.day === prevDay && l.type === 'income').reduce((a, l) => a + l.amount, 0);
+    const revenueSnap = revPrev + branchIncome;
+    const expensesSnap = payroll + rent + deptOverhead + branchExpense + electricityBill + equipmentMaintenance + loanInterestToday;
+    const snap: FinancialSnapshot = { day: prevDay, revenue: revenueSnap, expenses: expensesSnap, payroll, rent, electricity: electricityBill, maintenance: equipmentMaintenance, profit: revenueSnap - expensesSnap, cash: Math.round(state.cash) };
+    state.financialHistory = state.financialHistory ?? [];
+    if (!state.financialHistory.some((h) => h.day === prevDay)) state.financialHistory.push(snap);
+    if (state.financialHistory.length > 90) state.financialHistory.splice(0, state.financialHistory.length - 90);
+  }
+  // Candidate expiry/refresh (weekly) + manager AI review
+  if (state.candidates) {
+    let changed = false;
+    for (const c of state.candidates) if (c.status === 'available' && state.clock.day > c.availableUntilDay) { c.status = 'expired'; changed = true; }
+    if (changed || state.clock.day % 3 === 0) {
+      state.candidates = state.candidates.filter((c) => c.status !== 'expired');
+      while (state.candidates.filter((c) => c.status === 'available').length < 6) state.candidates.push(...seedCandidates(state).slice(0, 6 - state.candidates.length));
+    }
+  }
+  generateManagerRequests(state);
+  // Random infrastructure fault chance (deterministic-ish, reduced by power/server levels & generator)
+  if (!state.infrastructure!.active && state.clock.day >= 2 && ((state.clock.day * 7 + state.nextIdCounter) % 9 === 0)) {
+    const kinds: OutageKind[] = ['server_failure', 'network_failure', 'power_outage', 'computer_breakdown'];
+    const kind = kinds[(state.clock.day + state.nextIdCounter) % kinds.length];
+    triggerInfrastructureFault(state, kind, kind === 'computer_breakdown' ? (state.workstations.find((w) => w.unlocked && !w.isExecutive)?.id ?? null) : null);
   }
 
   // 3. Employee happiness / resignation risk check
@@ -1598,6 +2005,24 @@ export function stepSimulation(state: GameState, rawDt: number): SimulationEvent
     }
   }
 
+  // Infrastructure repair progress (repair crew working)
+  if (state.infrastructure?.active && state.infrastructure.repairing) {
+    state.infrastructure.repairProgress = clamp(state.infrastructure.repairProgress + simDt * 0.14, 0, 1);
+    if (state.infrastructure.repairProgress >= 1) {
+      const kind = state.infrastructure.outageKind;
+      const wsId = state.infrastructure.workstationId;
+      state.infrastructure.active = false; state.infrastructure.outageKind = 'none'; state.infrastructure.repairing = false; state.infrastructure.repairProgress = 0; state.infrastructure.workstationId = null;
+      if (wsId) {
+        const ws = state.workstations.find((w) => w.id === wsId); if (ws) ws.condition = 100;
+        for (const eq of state.equipment ?? []) if (eq.workstationId === wsId) { eq.condition = Math.max(eq.condition, 85); eq.broken = false; }
+      }
+      for (const eq of state.equipment ?? []) if (eq.roomId === 'room_server') { eq.condition = Math.max(eq.condition, 85); eq.broken = false; }
+      pushMessage(state, { senderName: 'Repair Crew', senderRole: 'Infrastructure', category: 'manager', subject: 'Infrastructure Restored', body: `${kind.replace(/_/g, ' ')} repaired. Office systems are back to normal.` });
+      state.toastText = 'Infrastructure repaired! Systems normal.'; state.toastTimer = 4; events.notification = state.toastText;
+      for (const emp of state.employees) if (emp.state === 'working') emp.productivityCache = calculateEmployeeProductivity(state, emp);
+    }
+  }
+
   for (const emp of state.employees) {
     stepEmployeeAI(state, emp, simDt, events);
   }
@@ -1702,6 +2127,7 @@ export function expandOfficeFloor(state: GameState): { ok: boolean; error?: stri
   state.cash -= FLOOR_EXPANSION_COST;
   state.totalExpenses += FLOOR_EXPANSION_COST;
   state.floorExpanded = true;
+  if (state.floors) { const f2 = state.floors.find((f) => f.id === 'floor_2'); if (f2) f2.unlocked = true; }
   state.dailyOfficeRent += 600;
   for (const ws of state.workstations) {
     ws.unlocked = true;
@@ -1800,6 +2226,8 @@ export function hireEmployee(
     lowHappyDays: 0,
     lastReviewDay: 0,
   };
+  normalizeEmployeeProfile(emp, candidateIndex + 11);
+  emp.workHistory = [...(emp.workHistory ?? []), `Hired as ${emp.position}`];
   emp.productivityCache = calculateEmployeeProductivity(state, emp);
   state.employees.push(emp);
   addLedger(state, nextId(state, 'tx_hire'), 'expense', 'Recruitment', `Hired ${emp.name} (${emp.position})`, HIRE_COST);
@@ -1897,6 +2325,11 @@ export function promoteEmployee(state: GameState, employeeId: string): { ok: boo
   emp.skill = Math.min(100, emp.skill + 10);
   emp.salaryPerDay += 200;
   emp.isManager = true;
+  const tierLadder: EmployeeTier[] = ['Junior','Regular','Senior','Specialist','Team Leader','Department Manager','Executive'];
+  const curTierIdx = Math.max(0, tierLadder.indexOf((emp.tier ?? 'Regular') as EmployeeTier));
+  emp.tier = tierLadder[Math.min(tierLadder.length - 1, curTierIdx + 1)];
+  emp.workHistory = [...(emp.workHistory ?? []), `Promoted to Lv.${emp.level + 1} (${emp.tier})`];
+  emp.motivation = clamp((emp.motivation ?? 70) + 12, 5, 100);
   emp.happiness = clamp(emp.happiness + 20, 0, 100);
   if (!emp.position.includes('Lead') && !emp.position.includes('Manager')) {
     emp.position = `Lead ${emp.position}`;
@@ -2108,6 +2541,15 @@ export function acceptContract(state: GameState, contractId: string): { ok: bool
   if (state.contracts.filter((c) => c.status === 'active').length >= 3) {
     return { ok: false, error: 'Max 3 active contracts at once.' };
   }
+  if (ctr.requiredDepartments) {
+    for (const rd of ctr.requiredDepartments) {
+      if (!state.employees.some((e) => e.departmentId === rd)) return { ok: false, error: `Requires at least 1 employee in ${state.departments[rd]?.name ?? rd}.` };
+    }
+  }
+  if ((ctr.requiredEmployees ?? 1) > 1) {
+    const inDept = state.employees.filter((e) => e.departmentId === ctr.departmentId).length;
+    if (inDept < (ctr.requiredEmployees ?? 1)) return { ok: false, error: `Requires ${ctr.requiredEmployees} employees in ${state.departments[ctr.departmentId]?.name ?? ctr.departmentId} (you have ${inDept}).` };
+  }
   ctr.status = 'active';
   ctr.deadlineDay = state.clock.day + ctr.durationDays;
   ctr.tasksCompleted = 0;
@@ -2218,6 +2660,552 @@ export function dismissLevelUpBanner(state: GameState) {
   state.pendingLevelUp = null;
 }
 
+// ---------- Phase 02: Expansion, Equipment, Recruitment, Departments, Bank, Infrastructure ----------
+
+export function unlockFloor(state: GameState, floorId: string): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  const floor = state.floors!.find((f) => f.id === floorId);
+  if (!floor) return { ok: false, error: 'Floor not found.' };
+  if (floor.unlocked) return { ok: false, error: 'Floor already unlocked.' };
+  if (floorId === 'floor_2') return expandOfficeFloor(state);
+  if (floorId === 'floor_3') {
+    if (!state.floors!.find((f) => f.id === 'floor_2')?.unlocked) return { ok: false, error: 'Unlock Floor 2 first.' };
+    if (state.cash < floor.unlockCost) return { ok: false, error: `Need ${formatMoney(floor.unlockCost)} cash.` };
+    state.cash -= floor.unlockCost; state.totalExpenses += floor.unlockCost;
+    floor.unlocked = true; state.dailyOfficeRent += 900; state.upgradesPurchased += 1;
+    for (const ws of state.workstations) ws.unlocked = true;
+    const wing = (state.rooms ?? []).find((r) => r.id === 'room_reception_wing'); if (wing) wing.unlocked = true;
+    addLedger(state, nextId(state, 'tx_fl3'), 'expense', 'Expansion', 'Unlocked Floor 3 Executive Deck', floor.unlockCost);
+    grantPlayerXp(state, 150); state.toastText = 'Floor 3 Executive Deck unlocked!'; state.toastTimer = 5;
+    return { ok: true };
+  }
+  return { ok: false, error: 'Unknown floor.' };
+}
+
+export function unlockRoom(state: GameState, roomId: string): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  const room = state.rooms!.find((r) => r.id === roomId);
+  if (!room) return { ok: false, error: 'Room not found.' };
+  if (room.unlocked) return { ok: false, error: 'Room already unlocked.' };
+  const floor = state.floors!.find((f) => f.id === room.floorId);
+  if (floor && !floor.unlocked) return { ok: false, error: `Unlock ${floor.name} first.` };
+  if (state.cash < room.unlockCost) return { ok: false, error: `Need ${formatMoney(room.unlockCost)} cash.` };
+  state.cash -= room.unlockCost; state.totalExpenses += room.unlockCost;
+  room.unlocked = true; room.level = Math.max(1, room.level);
+  addLedger(state, nextId(state, 'tx_room'), 'expense', 'Room Unlock', `Unlocked ${room.name}`, room.unlockCost);
+  for (const emp of state.employees) emp.happiness = clamp(emp.happiness + 4, 0, 100);
+  grantPlayerXp(state, 60); state.toastText = `${room.name} unlocked!`; state.toastTimer = 4;
+  return { ok: true };
+}
+
+function syncRoomToFacade(state: GameState, room: OfficeRoom) {
+  if (room.kind === 'meeting') state.officeUpgrades.meetingRoomLevel = Math.max(state.officeUpgrades.meetingRoomLevel, room.level);
+  if (room.kind === 'kitchen') state.officeUpgrades.coffeeBarLevel = Math.max(state.officeUpgrades.coffeeBarLevel, room.level);
+  if (room.kind === 'restroom') state.officeUpgrades.restroomLevel = Math.max(state.officeUpgrades.restroomLevel, room.level);
+  if (room.kind === 'lounge') state.officeUpgrades.loungeLevel = Math.max(state.officeUpgrades.loungeLevel, room.level);
+  if (room.kind === 'server') state.officeUpgrades.powerLevel = Math.max(state.officeUpgrades.powerLevel, room.level);
+}
+
+export function renovateRoom(state: GameState, roomId: string): { ok: boolean; error?: string; cost?: number } {
+  ensurePhase2Light(state);
+  const room = state.rooms!.find((r) => r.id === roomId);
+  if (!room || !room.unlocked) return { ok: false, error: 'Room locked.' };
+  if (room.level >= MAX_UPGRADE_LEVEL) return { ok: false, error: 'Room at max renovation level.' };
+  const cost = Math.round(room.renovateCost * Math.pow(1.4, room.level - 1));
+  if (state.cash < cost) return { ok: false, error: `Need ${formatMoney(cost)} cash.` };
+  state.cash -= cost; state.totalExpenses += cost; room.level += 1; syncRoomToFacade(state, room);
+  if (room.kind === 'restroom') state.cleanliness = 100;
+  addLedger(state, nextId(state, 'tx_reno'), 'expense', 'Renovation', `${room.name} renovated to Lv.${room.level}`, cost);
+  for (const emp of state.employees) emp.happiness = clamp(emp.happiness + 5, 0, 100);
+  grantPlayerXp(state, 50); state.toastText = `${room.name} renovated to Lv.${room.level}!`; state.toastTimer = 4;
+  return { ok: true, cost };
+}
+
+export function decorateRoom(state: GameState, roomId: string): { ok: boolean; error?: string; cost?: number } {
+  ensurePhase2Light(state);
+  const room = state.rooms!.find((r) => r.id === roomId);
+  if (!room || !room.unlocked) return { ok: false, error: 'Room locked.' };
+  if (room.decorationLevel >= MAX_UPGRADE_LEVEL) return { ok: false, error: 'Decoration at max.' };
+  const cost = 1200 + room.decorationLevel * 900;
+  if (state.cash < cost) return { ok: false, error: `Need ${formatMoney(cost)} cash.` };
+  state.cash -= cost; state.totalExpenses += cost; room.decorationLevel += 1;
+  state.officeUpgrades.decorLevel = Math.min(MAX_UPGRADE_LEVEL, state.officeUpgrades.decorLevel + (room.decorationLevel === 1 ? 1 : 0));
+  addLedger(state, nextId(state, 'tx_deco'), 'expense', 'Decoration', `${room.name} decoration Lv.${room.decorationLevel}`, cost);
+  for (const emp of state.employees) emp.happiness = clamp(emp.happiness + 4, 0, 100);
+  grantPlayerXp(state, 35);
+  return { ok: true, cost };
+}
+
+export function purchaseEquipment(state: GameState, catalogIndex: number, workstationId: string | null, roomId: string | null = null): { ok: boolean; error?: string; equipment?: EquipmentItem } {
+  ensurePhase2Light(state);
+  if (catalogIndex < 0 || catalogIndex >= EQUIPMENT_CATALOG.length) return { ok: false, error: 'Unknown equipment.' };
+  if (workstationId && !state.workstations.some((w) => w.id === workstationId && w.unlocked)) return { ok: false, error: 'Workstation locked.' };
+  const tpl = EQUIPMENT_CATALOG[catalogIndex];
+  if (state.cash < tpl.purchaseCost) return { ok: false, error: `Need ${formatMoney(tpl.purchaseCost)} cash.` };
+  state.cash -= tpl.purchaseCost; state.totalExpenses += tpl.purchaseCost; state.upgradesPurchased += 1;
+  const eq = makeEquipment(state, catalogIndex, workstationId, roomId);
+  state.equipment!.push(eq);
+  addLedger(state, nextId(state, 'tx_eq'), 'expense', 'Equipment', `Purchased ${tpl.name}${workstationId ? ' for desk' : ''}`, tpl.purchaseCost);
+  const occ = workstationId ? state.employees.find((e) => e.assignedWorkstationId === workstationId) : undefined;
+  if (occ) { occ.happiness = clamp(occ.happiness + 5, 0, 100); occ.productivityCache = calculateEmployeeProductivity(state, occ); setBubble(occ, `New ${tpl.name}!`, 'thought', 'pc', 4); }
+  updateMissionProgress(state, 'upgrades', 1); updateAchievementProgress(state, 'upgrades', state.upgradesPurchased, true);
+  grantPlayerXp(state, 30);
+  return { ok: true, equipment: eq };
+}
+
+export function repairEquipment(state: GameState, equipmentId: string): { ok: boolean; error?: string; cost?: number } {
+  ensurePhase2Light(state);
+  const eq = state.equipment!.find((e) => e.id === equipmentId);
+  if (!eq) return { ok: false, error: 'Equipment not found.' };
+  const cost = Math.round(250 + (100 - eq.condition) * 16);
+  if (state.cash < cost) return { ok: false, error: `Need ${formatMoney(cost)} cash.` };
+  const wasBroken = eq.broken;
+  state.cash -= cost; state.totalExpenses += cost;
+  eq.condition = 100; eq.broken = false;
+  addLedger(state, nextId(state, 'tx_eqrep'), 'expense', 'Equipment Repair', `Repaired ${eq.name}`, cost);
+  if (wasBroken) pushMessage(state, { senderName: 'Facilities', senderRole: 'Maintenance', category: 'manager', subject: `${eq.name} Repaired`, body: `${eq.name} is back to 100% condition.` });
+  grantPlayerXp(state, 20);
+  return { ok: true, cost };
+}
+
+export function upgradeEquipmentItem(state: GameState, equipmentId: string): { ok: boolean; error?: string; cost?: number } {
+  ensurePhase2Light(state);
+  const eq = state.equipment!.find((e) => e.id === equipmentId);
+  if (!eq) return { ok: false, error: 'Equipment not found.' };
+  if (eq.upgradeLevel >= MAX_UPGRADE_LEVEL) return { ok: false, error: 'Equipment at max upgrade.' };
+  const cost = Math.round(eq.purchaseCost * 0.55 * (eq.upgradeLevel + 1));
+  if (state.cash < cost) return { ok: false, error: `Need ${formatMoney(cost)} cash.` };
+  state.cash -= cost; state.totalExpenses += cost;
+  eq.upgradeLevel += 1; eq.productivityBonus = Number((eq.productivityBonus + 0.03).toFixed(3)); eq.quality = Math.min(100, eq.quality + 5); eq.condition = Math.min(100, eq.condition + 15); eq.broken = false;
+  addLedger(state, nextId(state, 'tx_equpg'), 'expense', 'Equipment Upgrade', `Upgraded ${eq.name} to +${eq.upgradeLevel}`, cost);
+  state.upgradesPurchased += 1; grantPlayerXp(state, 30);
+  return { ok: true, cost };
+}
+
+export function replaceEquipment(state: GameState, equipmentId: string): { ok: boolean; error?: string; cost?: number } {
+  ensurePhase2Light(state);
+  const eq = state.equipment!.find((e) => e.id === equipmentId);
+  if (!eq) return { ok: false, error: 'Equipment not found.' };
+  const cost = Math.round(eq.purchaseCost * 0.8);
+  if (state.cash < cost) return { ok: false, error: `Need ${formatMoney(cost)} cash.` };
+  state.cash -= cost; state.totalExpenses += cost;
+  eq.condition = 100; eq.broken = false; eq.upgradeLevel = 0; eq.quality = Math.min(100, eq.quality + 12);
+  addLedger(state, nextId(state, 'tx_eqrpl'), 'expense', 'Equipment Replace', `Replaced ${eq.name}`, cost);
+  grantPlayerXp(state, 25);
+  return { ok: true, cost };
+}
+
+export function relocateEquipment(state: GameState, equipmentId: string, workstationId: string | null, roomId: string | null = null): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  const eq = state.equipment!.find((e) => e.id === equipmentId);
+  if (!eq) return { ok: false, error: 'Equipment not found.' };
+  if (workstationId && !state.workstations.some((w) => w.id === workstationId && w.unlocked)) return { ok: false, error: 'Workstation locked.' };
+  eq.workstationId = workstationId; eq.roomId = roomId;
+  state.toastText = `Relocated ${eq.name}.`; state.toastTimer = 3;
+  return { ok: true };
+}
+
+export function sellEquipment(state: GameState, equipmentId: string): { ok: boolean; error?: string; value?: number } {
+  ensurePhase2Light(state);
+  const idx = state.equipment!.findIndex((e) => e.id === equipmentId);
+  if (idx === -1) return { ok: false, error: 'Equipment not found.' };
+  const eq = state.equipment![idx];
+  const value = Math.max(50, Math.round(eq.purchaseCost * 0.35 * (eq.condition / 100) * (1 + eq.upgradeLevel * 0.2)));
+  state.equipment!.splice(idx, 1);
+  state.cash += value; state.totalRevenue += value;
+  addLedger(state, nextId(state, 'tx_eqsell'), 'income', 'Equipment Sale', `Sold ${eq.name}`, value);
+  return { ok: true, value };
+}
+
+function createEmployeeFromCandidate(state: GameState, cand: CandidateProfile, wsId: string): Employee {
+  const appearance = { ...cand.appearance };
+  const isMgrTier = cand.tier === 'Department Manager' || cand.tier === 'Executive' || cand.tier === 'Team Leader';
+  const emp: Employee = {
+    id: nextId(state, 'emp'), name: cand.name, departmentId: cand.departmentId, position: cand.role,
+    isManager: isMgrTier, level: cand.tier === 'Executive' ? 6 : cand.tier === 'Department Manager' ? 5 : cand.tier === 'Team Leader' ? 4 : cand.tier === 'Senior' || cand.tier === 'Specialist' ? 3 : cand.tier === 'Junior' ? 1 : 2,
+    skill: cand.skill, xp: 0, happiness: cand.happiness, salaryPerDay: cand.salaryExpectation, appearance,
+    scheduleStartHour: cand.tier === 'Executive' ? 9 : 8, scheduleEndHour: cand.tier === 'Executive' ? 19 : 18,
+    assignedWorkstationId: wsId, state: 'entering_office', nextStateAfterWalk: null, stateTimer: 0.4,
+    position2D: { ...OFFICE_POINTS.entranceOutside }, target2D: null, facingRad: Math.PI, waypoints: [], seated: false,
+    needs: { energy: 95, hunger: 15, bladder: 10, social: 75, stress: 10, thirst: 20, comfort: 60, hygiene: 75, recreation: 65 },
+    activeTask: null, completedTasksToday: 0, totalCompletedTasks: 0, totalRevenueGenerated: 0,
+    bubble: { text: 'Happy to join!', kind: 'speech', icon: 'idea', timer: 6 },
+    pendingRequestId: null, conversationPartnerId: null, walkPhase: 0, workAnimTime: 0, productivityCache: 100,
+    lastPaidDay: state.clock.day, lowHappyDays: 0, lastReviewDay: 0,
+    age: cand.age, education: cand.education, personality: cand.personality, tier: cand.tier,
+    skills: { ...cand.skills }, motivation: clamp(Math.round(cand.happiness * 0.8), 10, 100), careerSatisfaction: cand.happiness,
+    workEthic: cand.workEthic, potential: cand.potential, experienceYears: cand.experienceYears,
+    managerId: state.departments[cand.departmentId]?.managerId ?? null, relationships: {}, workHistory: [`Hired as ${cand.role} (${cand.tier})`],
+    shiftPattern: 'standard', weekendShift: false, overtimeApproved: false, leaveUntilDay: 0, totalSalaryEarned: 0,
+  };
+  emp.productivityCache = calculateEmployeeProductivity(state, emp);
+  return emp;
+}
+
+export function hireCandidate(state: GameState, candidateId: string): { ok: boolean; error?: string; employee?: Employee } {
+  ensurePhase2Light(state);
+  const cand = (state.candidates ?? []).find((c) => c.id === candidateId && c.status === 'available');
+  if (!cand) return { ok: false, error: 'Candidate unavailable.' };
+  if (state.clock.day > cand.availableUntilDay) { cand.status = 'expired'; return { ok: false, error: 'Offer expired. Refresh candidates.' }; }
+  const openWs = state.workstations.find((ws) => ws.unlocked && !ws.isExecutive && !state.employees.some((e) => e.assignedWorkstationId === ws.id) && ws.departmentId === cand.departmentId)
+    ?? state.workstations.find((ws) => ws.unlocked && !ws.isExecutive && !state.employees.some((e) => e.assignedWorkstationId === ws.id));
+  if (!openWs) return { ok: false, error: state.floorExpanded || (state.floors?.[1]?.unlocked) ? 'All open desks assigned.' : 'All unlocked desks full. Expand floor!' };
+  if (state.cash < cand.hireCost) return { ok: false, error: `Need ${formatMoney(cand.hireCost)} hiring fee.` };
+  state.cash -= cand.hireCost; state.totalExpenses += cand.hireCost;
+  const emp = createEmployeeFromCandidate(state, cand, openWs.id);
+  state.employees.push(emp);
+  cand.status = 'hired';
+  addLedger(state, nextId(state, 'tx_hire2'), 'expense', 'Recruitment', `Hired ${emp.name} (${cand.tier} ${cand.role})`, cand.hireCost);
+  updateMissionProgress(state, 'hire', state.employees.length, true);
+  if ((cand.tier === 'Department Manager' || cand.tier === 'Executive')) state.departments[cand.departmentId].managerId = emp.id;
+  grantPlayerXp(state, 60);
+  state.toastText = `Hired ${emp.name} (${cand.tier})!`; state.toastTimer = 4;
+  return { ok: true, employee: emp };
+}
+
+export function demoteEmployee(state: GameState, employeeId: string): { ok: boolean; error?: string } {
+  const emp = state.employees.find((e) => e.id === employeeId);
+  if (!emp) return { ok: false, error: 'Employee not found.' };
+  if (emp.level <= 1) return { ok: false, error: 'Already at lowest level.' };
+  emp.level -= 1; emp.skill = Math.max(10, emp.skill - 5); emp.salaryPerDay = Math.max(400, emp.salaryPerDay - 150);
+  emp.happiness = clamp(emp.happiness - 14, 0, 100); emp.motivation = clamp((emp.motivation ?? 70) - 15, 5, 100);
+  emp.careerSatisfaction = clamp((emp.careerSatisfaction ?? emp.happiness) - 15, 0, 100);
+  emp.workHistory = [...(emp.workHistory ?? []), `Demoted to Lv.${emp.level}`];
+  if (emp.isManager && emp.level < 4) { emp.isManager = false; if (state.departments[emp.departmentId]?.managerId === emp.id) state.departments[emp.departmentId].managerId = null; }
+  emp.productivityCache = calculateEmployeeProductivity(state, emp);
+  setBubble(emp, 'Demoted...', 'complaint', 'alert', 5);
+  return { ok: true };
+}
+
+export function grantBonus(state: GameState, employeeId: string, amount: number = BONUS_AMOUNT): { ok: boolean; error?: string } {
+  const emp = state.employees.find((e) => e.id === employeeId);
+  if (!emp) return { ok: false, error: 'Employee not found.' };
+  const amt = Math.max(50, Math.round(amount));
+  if (state.cash < amt) return { ok: false, error: `Need ${formatMoney(amt)} cash.` };
+  state.cash -= amt; state.totalExpenses += amt;
+  emp.happiness = clamp(emp.happiness + 12, 0, 100); emp.motivation = clamp((emp.motivation ?? 70) + 10, 5, 100); emp.careerSatisfaction = clamp((emp.careerSatisfaction ?? 65) + 8, 0, 100); emp.lowHappyDays = 0;
+  emp.workHistory = [...(emp.workHistory ?? []), `Received bonus ${formatMoney(amt)}`];
+  addLedger(state, nextId(state, 'tx_bonus'), 'expense', 'Bonuses', `Bonus for ${emp.name}`, amt);
+  setBubble(emp, 'Bonus! Thank you!', 'speech', 'money', 5);
+  grantPlayerXp(state, 20);
+  return { ok: true };
+}
+
+export function grantLeave(state: GameState, employeeId: string, days: number = 2): { ok: boolean; error?: string } {
+  const emp = state.employees.find((e) => e.id === employeeId);
+  if (!emp) return { ok: false, error: 'Employee not found.' };
+  const d = clamp(Math.round(days), 1, 7);
+  emp.leaveUntilDay = state.clock.day + d;
+  emp.workHistory = [...(emp.workHistory ?? []), `Granted ${d}d leave`];
+  releaseChair(state, emp);
+  emp.state = 'off_duty'; emp.position2D = { ...OFFICE_POINTS.entranceOutside }; emp.bubble = null;
+  emp.needs.energy = clamp(emp.needs.energy + 25, 0, 100); emp.needs.stress = clamp(emp.needs.stress - 30, 0, 100);
+  emp.happiness = clamp(emp.happiness + 8, 0, 100);
+  state.toastText = `${emp.name} on leave for ${d} day(s).`; state.toastTimer = 3.5;
+  return { ok: true };
+}
+
+export function setEmployeeSchedule(state: GameState, employeeId: string, startHour: number, endHour: number, pattern: ShiftPattern = 'standard'): { ok: boolean; error?: string } {
+  const emp = state.employees.find((e) => e.id === employeeId);
+  if (!emp) return { ok: false, error: 'Employee not found.' };
+  const s0 = clamp(Math.round(startHour), 0, 23); const e0 = clamp(Math.round(endHour), s0 + 1, 24);
+  emp.scheduleStartHour = s0; emp.scheduleEndHour = e0; emp.shiftPattern = pattern; emp.weekendShift = pattern === 'weekend';
+  emp.overtimeApproved = e0 > 18;
+  emp.workHistory = [...(emp.workHistory ?? []), `Schedule set ${s0}:00-${e0}:00 (${pattern})`];
+  return { ok: true };
+}
+
+export function transferEmployee(state: GameState, employeeId: string, departmentId: DepartmentId): { ok: boolean; error?: string } {
+  const emp = state.employees.find((e) => e.id === employeeId);
+  if (!emp) return { ok: false, error: 'Employee not found.' };
+  if (!state.departments[departmentId]) return { ok: false, error: 'Department not found.' };
+  const from = state.departments[emp.departmentId]?.name ?? emp.departmentId;
+  const res = reassignEmployeeDepartment(state, employeeId, departmentId);
+  if (!res.ok) return res;
+  emp.happiness = clamp(emp.happiness - 3, 0, 100);
+  emp.workHistory = [...(emp.workHistory ?? []), `Transferred ${from} → ${state.departments[departmentId].name}`];
+  emp.managerId = state.departments[departmentId]?.managerId ?? null;
+  emp.activeTask = createTaskForEmployee(state, emp);
+  return { ok: true };
+}
+
+export function createCustomDepartment(state: GameState, name: string): { ok: boolean; error?: string; department?: any } {
+  ensurePhase2Light(state);
+  const clean = name.trim().slice(0, 32);
+  if (!clean) return { ok: false, error: 'Department name required.' };
+  state.customDepartmentCounter = (state.customDepartmentCounter ?? 0) + 1;
+  const id = `custom_${state.customDepartmentCounter}`;
+  const colors = ['#64748b', '#db2777', '#0891b2', '#65a30d', '#9333ea'];
+  const dept: any = { id, name: clean, color: colors[state.customDepartmentCounter % colors.length], managerId: null, revenueTotal: 0, expensesTotal: 0, completedTasks: 0, efficiencyBonus: 0.05, budgetPct: 100, kind: 'custom', custom: true, description: 'Player-created department.' };
+  (state.departments as any)[id] = dept;
+  pushMessage(state, { senderName: 'CEO Office', senderRole: 'Management', category: 'manager', subject: `New Department: ${clean}`, body: `Department "${clean}" created. Transfer employees into it from employee profiles.` });
+  grantPlayerXp(state, 40);
+  return { ok: true, department: dept };
+}
+
+export function getDepartmentStats(state: GameState, departmentId: DepartmentId) {
+  ensurePhase2Light(state);
+  const dept: any = (state.departments as any)[departmentId];
+  const members = state.employees.filter((e) => e.departmentId === departmentId);
+  const avgProd = members.length ? Math.round(members.reduce((a, e) => a + calculateEmployeeProductivity(state, e), 0) / members.length) : 0;
+  const workload = members.reduce((a, e) => a + e.completedTasksToday, 0);
+  const wsIds = new Set(members.map((e) => e.assignedWorkstationId).filter(Boolean));
+  const eqs = (state.equipment ?? []).filter((eq) => eq.workstationId && wsIds.has(eq.workstationId));
+  const avgCond = eqs.length ? Math.round(eqs.reduce((a, e) => a + e.condition, 0) / eqs.length) : 100;
+  const desks = state.workstations.filter((w) => w.departmentId === departmentId && w.unlocked).length;
+  const activeCtr = state.contracts.filter((c) => c.departmentId === departmentId && c.status === 'active').length;
+  return { department: dept, employees: members, headcount: members.length, avgProductivity: avgProd, workload, completedTasks: dept?.completedTasks ?? 0, revenueTotal: dept?.revenueTotal ?? 0, expensesTotal: dept?.expensesTotal ?? 0, equipmentCount: eqs.length, avgEquipmentCondition: avgCond, desks, activeContracts: activeCtr, budgetPct: dept?.budgetPct ?? 100, managerId: dept?.managerId ?? null };
+}
+
+export function assignDepartmentManager(state: GameState, departmentId: DepartmentId, employeeId: string | null): { ok: boolean; error?: string } {
+  const dept: any = (state.departments as any)[departmentId];
+  if (!dept) return { ok: false, error: 'Department not found.' };
+  if (employeeId === null) { dept.managerId = null; return { ok: true }; }
+  const emp = state.employees.find((e) => e.id === employeeId);
+  if (!emp || emp.departmentId !== departmentId) return { ok: false, error: 'Manager must belong to department.' };
+  dept.managerId = emp.id; emp.isManager = true;
+  for (const e of state.employees) if (e.departmentId === departmentId) e.managerId = emp.id;
+  return { ok: true };
+}
+
+export function generateManagerRequests(state: GameState): ManagerRequest[] {
+  ensurePhase2Light(state);
+  state.managerRequests = state.managerRequests ?? [];
+  const created: ManagerRequest[] = [];
+  const pendingCount = state.managerRequests.filter((r) => r.status === 'pending').length;
+  if (pendingCount >= 6) return created;
+  for (const dept of Object.values(state.departments) as any[]) {
+    if (created.length + pendingCount >= 6) break;
+    const members = state.employees.filter((e) => e.departmentId === dept.id);
+    const manager = dept.managerId ? state.employees.find((e) => e.id === dept.managerId) : members[0];
+    const mgrName = manager?.name ?? `${dept.name} Lead`;
+    const already = (kind: string) => state.managerRequests!.some((r) => r.departmentId === dept.id && r.kind === kind && r.createdAtDay >= state.clock.day - 1 && r.status !== 'rejected');
+    const add = (kind: ManagerRequest['kind'], message: string, cost: number) => {
+      const req: ManagerRequest = { id: nextId(state, 'mgr'), departmentId: dept.id, managerId: manager?.id ?? null, managerName: mgrName, kind, message, cost, status: 'pending', createdAtDay: state.clock.day };
+      state.managerRequests!.unshift(req); created.push(req);
+      pushMessage(state, { senderName: mgrName, senderRole: `${dept.name} Manager`, category: 'manager', subject: `${dept.name}: ${kind} request`, body: message });
+    };
+    if (members.length === 0) continue;
+    // Broken/low equipment
+    const wsIds = new Set(members.map((e) => e.assignedWorkstationId).filter(Boolean) as string[]);
+    const eqs = (state.equipment ?? []).filter((eq) => eq.workstationId && wsIds.has(eq.workstationId));
+    const brokenEq = eqs.find((eq) => eq.broken);
+    const lowCond = eqs.length && eqs.reduce((a, e) => a + e.condition, 0) / eqs.length < 60;
+    if ((brokenEq || lowCond) && !already('equipment')) add('equipment', brokenEq ? `Our ${brokenEq.name} is broken and hurting output. Please approve repair/replacement.` : `Our computers are outdated (avg condition ${Math.round(eqs.reduce((a, e) => a + e.condition, 0) / eqs.length)}%). Productivity is decreasing — approve an equipment budget.`, brokenEq ? 1800 : 2600);
+    // Active contract understaffed
+    const ctr = state.contracts.find((c) => c.status === 'active' && c.departmentId === dept.id);
+    if (ctr && members.length < (ctr.requiredEmployees ?? 1) && !already('hire')) add('hire', `Contract "${ctr.title}" needs ${(ctr.requiredEmployees ?? 1)} staff but we have ${members.length}. We need an additional employee.`, 3200);
+    else if (members.length === 1 && state.clock.day > 1 && (state.clock.day * 3 + dept.name.length) % 5 === 0 && !already('hire')) add('hire', `Our ${dept.name} Department needs an additional employee to handle growing workload.`, 3200);
+    // Budget
+    if (dept.budgetPct < 100 && !already('budget')) add('budget', `We need an additional budget for the upcoming project. Current allocation is only ${dept.budgetPct}%.`, 1500);
+    // Training when morale low
+    const lowHappy = members.some((e) => e.happiness < 50);
+    if (lowHappy && !already('training')) add('training', `Team morale is low in ${dept.name}. A training session would recommend boosting skills and motivation.`, TRAIN_COST);
+    // Infrastructure repair routed via IT/Ops
+    if ((dept.id === 'it' || dept.id === 'operations') && state.infrastructure?.active && !already('repair')) add('repair', state.infrastructure.outageKind === 'power_outage' ? 'Power outage affecting the office. Please authorize repairs.' : `Infrastructure fault (${state.infrastructure.outageKind}) needs authorized repair.`, state.infrastructure.repairCost || 1800);
+  }
+  return created;
+}
+
+export function respondToManagerRequest(state: GameState, requestId: string, action: 'approve' | 'reject' | 'postpone'): { ok: boolean; error?: string; message?: string } {
+  ensurePhase2Light(state);
+  const req = (state.managerRequests ?? []).find((r) => r.id === requestId);
+  if (!req || (req.status !== 'pending' && req.status !== 'postponed')) return { ok: false, error: 'Request already resolved.' };
+  const manager = req.managerId ? state.employees.find((e) => e.id === req.managerId) : undefined;
+  if (action === 'postpone') { req.status = 'postponed'; return { ok: true, message: 'Request postponed.' }; }
+  if (action === 'reject') {
+    req.status = 'rejected'; req.resolvedAtDay = state.clock.day;
+    if (manager) { manager.happiness = clamp(manager.happiness - 6, 0, 100); setBubble(manager, 'Request declined...', 'complaint', 'alert', 4); }
+    return { ok: true, message: 'Request rejected.' };
+  }
+  // approve
+  if (state.cash < req.cost && req.kind !== 'budget') return { ok: false, error: `Need ${formatMoney(req.cost)} cash.` };
+  let effect = '';
+  if (req.kind === 'hire') {
+    const cand = (state.candidates ?? []).find((c) => c.status === 'available' && c.departmentId === req.departmentId);
+    if (cand) { const res = hireCandidate(state, cand.id); if (!res.ok) return res; effect = `Hired ${res.employee?.name} for ${state.departments[req.departmentId].name}.`; }
+    else {
+      // Spawn a dept-matched candidate and hire them if a desk is free
+      refreshCandidates(state);
+      const c2 = (state.candidates ?? []).find((c) => c.status === 'available' && c.departmentId === req.departmentId) ?? state.candidates?.[0];
+      if (!c2) return { ok: false, error: 'No candidate available.' };
+      const res = hireCandidate(state, c2.id); if (!res.ok) return res; effect = `Hired ${res.employee?.name}.`;
+    }
+  } else if (req.kind === 'equipment') {
+    state.cash -= req.cost; state.totalExpenses += req.cost;
+    const members = state.employees.filter((e) => e.departmentId === req.departmentId);
+    const wsIds = new Set(members.map((e) => e.assignedWorkstationId).filter(Boolean) as string[]);
+    let fixed = 0;
+    for (const eq of state.equipment ?? []) if (eq.workstationId && wsIds.has(eq.workstationId)) { eq.condition = 100; eq.broken = false; fixed++; }
+    if (fixed === 0) effect = 'Equipment budget allocated; desks serviced.';
+    else effect = `Serviced ${fixed} equipment item(s) in ${state.departments[req.departmentId].name}.`;
+    addLedger(state, nextId(state, 'tx_mgr_eq'), 'expense', 'Equipment', `${state.departments[req.departmentId].name} equipment service (${req.managerName})`, req.cost);
+  } else if (req.kind === 'budget') {
+    const dept: any = state.departments[req.departmentId];
+    dept.budgetPct = clamp((dept.budgetPct ?? 100) + 25, 50, 150);
+    effect = `${dept.name} budget raised to ${dept.budgetPct}%.`;
+  } else if (req.kind === 'training') {
+    state.cash -= req.cost; state.totalExpenses += req.cost;
+    const members = state.employees.filter((e) => e.departmentId === req.departmentId).sort((a, b) => a.skill - b.skill);
+    const target = members[0];
+    if (target) { target.skill = Math.min(100, target.skill + 8); target.happiness = clamp(target.happiness + 10, 0, 100); target.motivation = clamp((target.motivation ?? 70) + 10, 5, 100); target.productivityCache = calculateEmployeeProductivity(state, target); setBubble(target, 'Training complete!', 'thought', 'idea', 5); }
+    addLedger(state, nextId(state, 'tx_mgr_tr'), 'expense', 'Training', `${state.departments[req.departmentId].name} training session`, req.cost);
+    effect = target ? `Trained ${target.name} (+8 skill).` : 'Training delivered.';
+  } else if (req.kind === 'repair') {
+    if (state.infrastructure?.active) { const r = startInfrastructureRepair(state); if (!r.ok) return r; effect = 'Infrastructure repair authorized and underway.'; }
+    else effect = 'No active fault; facilities scheduled a check.';
+  }
+  req.status = 'approved'; req.resolvedAtDay = state.clock.day;
+  pushMessage(state, { senderName: req.managerName, senderRole: `${state.departments[req.departmentId].name} Manager`, category: 'manager', subject: 'Request approved', body: effect || 'Your request was approved.' });
+  state.toastText = effect || 'Manager request approved!'; state.toastTimer = 4;
+  grantPlayerXp(state, 30);
+  return { ok: true, message: effect };
+}
+
+export function getFinancialReport(state: GameState, period: 'daily' | 'weekly' | 'monthly' = 'weekly') {
+  ensurePhase2Light(state);
+  const days = period === 'daily' ? 1 : period === 'monthly' ? 30 : 7;
+  const snaps = (state.financialHistory ?? []).slice(-days);
+  const sum = (k: keyof FinancialSnapshot) => snaps.reduce((a, s) => a + (Number(s[k]) || 0), 0);
+  // Include today's ledger so far for daily view completeness
+  const today = state.clock.day;
+  const todayIncome = state.ledger.filter((l) => l.day === today && l.type === 'income').reduce((a, l) => a + l.amount, 0);
+  const revenue = sum('revenue') + (period === 'daily' ? todayIncome : 0);
+  const expenses = sum('expenses');
+  return { period, days: snaps.length, revenue, expenses, payroll: sum('payroll'), rent: sum('rent'), electricity: sum('electricity'), maintenance: sum('maintenance'), profit: revenue - expenses, cash: Math.round(state.cash), snapshots: snaps };
+}
+
+export function getProfitAndLoss(state: GameState, maxEntries = 500) {
+  const incomeByCat: Record<string, number> = {}; const expenseByCat: Record<string, number> = {};
+  let revenue = 0, expenses = 0;
+  for (const l of state.ledger.slice(0, maxEntries)) {
+    if (l.category === 'Bank Loan' || l.category === 'Loan Repayment' || l.category === 'Banking') continue; // internal transfers, not P&L
+    if (l.type === 'income') { revenue += l.amount; incomeByCat[l.category] = (incomeByCat[l.category] ?? 0) + l.amount; }
+    else { expenses += l.amount; expenseByCat[l.category] = (expenseByCat[l.category] ?? 0) + l.amount; }
+  }
+  return { revenue, expenses, profit: revenue - expenses, incomeByCat, expenseByCat, entries: state.ledger.length };
+}
+
+export function getCreditLimit(state: GameState): number {
+  ensurePhase2Light(state);
+  const propValue = state.cityProperties.filter((p) => p.owned && !p.isHeadquarters).reduce((a, p) => a + p.purchaseCost, 0);
+  const base = 15000 + state.level * 15000 + Math.round(propValue * 0.25);
+  return clamp(base, 10000, 500000);
+}
+export function getOutstandingLoanTotal(state: GameState): number {
+  return (state.bank?.loans ?? []).filter((l) => l.status === 'active').reduce((a, l) => a + l.remaining, 0);
+}
+export function bankDeposit(state: GameState, amount: number): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  const amt = Math.floor(amount);
+  if (!(amt > 0)) return { ok: false, error: 'Enter an amount.' };
+  if (state.cash < amt) return { ok: false, error: 'Insufficient cash.' };
+  state.cash -= amt; state.bank!.balance += amt;
+  return { ok: true };
+}
+export function bankWithdraw(state: GameState, amount: number): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  const amt = Math.floor(amount);
+  if (!(amt > 0)) return { ok: false, error: 'Enter an amount.' };
+  if (state.bank!.balance < amt) return { ok: false, error: 'Insufficient bank balance.' };
+  state.bank!.balance -= amt; state.cash += amt;
+  return { ok: true };
+}
+export function takeLoan(state: GameState, amount: number): { ok: boolean; error?: string; loanId?: string } {
+  ensurePhase2Light(state);
+  const amt = Math.floor(amount);
+  if (!(amt > 0)) return { ok: false, error: 'Enter an amount.' };
+  const limit = getCreditLimit(state);
+  if (getOutstandingLoanTotal(state) + amt > limit) return { ok: false, error: `Credit limit is ${formatMoney(limit)} (outstanding ${formatMoney(getOutstandingLoanTotal(state))}).` };
+  const loan = { id: nextId(state, 'loan'), principal: amt, remaining: amt, dailyRate: LOAN_DAILY_RATE, startDay: state.clock.day, status: 'active' as const };
+  state.bank!.loans.push(loan);
+  state.cash += amt;
+  addLedger(state, nextId(state, 'tx_loan'), 'income', 'Bank Loan', `Business loan ${loan.id} (${(LOAN_DAILY_RATE * 100).toFixed(1)}%/day interest)`, amt);
+  state.totalRevenue += 0; // loans are liabilities, not revenue (ledger kept for audit)
+  pushMessage(state, { senderName: 'Meridian Business Bank', senderRole: 'Banking', category: 'partner', subject: `Loan approved ${formatMoney(amt)}`, body: `Loan ${loan.id} disbursed. Daily interest ${(LOAN_DAILY_RATE * 100).toFixed(1)}% on outstanding balance. Repay from Banking.` });
+  grantPlayerXp(state, 25);
+  return { ok: true, loanId: loan.id };
+}
+export function repayLoan(state: GameState, loanId: string, amount: number): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  const loan = state.bank!.loans.find((l) => l.id === loanId && l.status === 'active');
+  if (!loan) return { ok: false, error: 'Active loan not found.' };
+  const amt = Math.min(Math.floor(amount), Math.round(loan.remaining));
+  if (!(amt > 0)) return { ok: false, error: 'Enter an amount.' };
+  // Repay from bank balance first, then cash
+  let need = amt;
+  const fromBank = Math.min(state.bank!.balance, need); state.bank!.balance -= fromBank; need -= fromBank;
+  if (need > 0) {
+    if (state.cash < need) return { ok: false, error: 'Insufficient cash + bank balance.' };
+    state.cash -= need;
+  }
+  loan.remaining -= amt;
+  if (loan.remaining <= 0) { loan.remaining = 0; loan.status = 'paid'; }
+  addLedger(state, nextId(state, 'tx_repay'), 'expense', 'Loan Repayment', `Repaid loan ${loan.id}`, amt);
+  return { ok: true };
+}
+
+export function triggerInfrastructureFault(state: GameState, kind: OutageKind, workstationId: string | null = null): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  if (kind === 'none') return { ok: false, error: 'No fault kind.' };
+  const infra = state.infrastructure!;
+  const serverLevel = getRoomByKind(state, 'server')?.level ?? state.officeUpgrades.powerLevel;
+  const discount = Math.max(0.55, 1 - (serverLevel - 1) * 0.12);
+  const baseCost = kind === 'power_outage' ? 2500 : kind === 'server_failure' ? 1800 : kind === 'network_failure' ? 1500 : 900;
+  infra.active = true; infra.outageKind = kind; infra.workstationId = workstationId; infra.startedDay = state.clock.day;
+  infra.repairProgress = 0; infra.repairing = false; infra.repairCost = Math.round(baseCost * discount);
+  if (kind === 'computer_breakdown' && workstationId) {
+    const ws = state.workstations.find((w) => w.id === workstationId);
+    if (ws) ws.condition = Math.min(ws.condition, 18);
+    const eq = (state.equipment ?? []).find((e) => e.workstationId === workstationId && e.category === 'computer');
+    if (eq) { eq.condition = Math.min(eq.condition, 12); eq.broken = true; }
+  }
+  if (kind === 'server_failure') {
+    const eq = (state.equipment ?? []).find((e) => e.roomId === 'room_server');
+    if (eq) { eq.condition = Math.min(eq.condition, 15); eq.broken = true; }
+  }
+  const mgr = state.departments['it']?.managerId ? state.employees.find((e) => e.id === state.departments['it'].managerId) : state.employees.find((e) => e.departmentId === 'it') ?? state.employees.find((e) => e.departmentId === 'operations');
+  pushMessage(state, { senderName: mgr?.name ?? 'Facilities Manager', senderRole: 'Infrastructure', category: 'manager', subject: `Fault: ${kind.replace(/_/g, ' ')}`, body: `An infrastructure fault occurred (${kind.replace(/_/g, ' ')}). Affected productivity${infra.generatorOwned ? ' is cushioned by the generator' : ' is reduced until repaired'}. Authorize repair (${formatMoney(infra.repairCost)}) from Infrastructure.` });
+  if (mgr) setBubble(mgr, 'Infrastructure fault!', 'complaint', 'alert', 6);
+  for (const emp of state.employees) if (emp.state === 'working') setBubble(emp, infra.generatorOwned ? 'On generator power...' : 'No power!', 'complaint', 'alert', 5);
+  state.toastText = `Infrastructure fault: ${kind.replace(/_/g, ' ')}!`; state.toastTimer = 5;
+  return { ok: true };
+}
+
+export function startInfrastructureRepair(state: GameState): { ok: boolean; error?: string; cost?: number } {
+  ensurePhase2Light(state);
+  const infra = state.infrastructure!;
+  if (!infra.active) return { ok: false, error: 'No active fault.' };
+  if (infra.repairing) return { ok: false, error: 'Repair already underway.' };
+  if (state.cash < infra.repairCost) return { ok: false, error: `Need ${formatMoney(infra.repairCost)} cash.` };
+  state.cash -= infra.repairCost; state.totalExpenses += infra.repairCost;
+  infra.repairing = true; infra.repairProgress = 0;
+  addLedger(state, nextId(state, 'tx_repair'), 'expense', 'Infrastructure Repair', `Repair authorized: ${infra.outageKind.replace(/_/g, ' ')}`, infra.repairCost);
+  state.toastText = 'Repair crew dispatched...'; state.toastTimer = 4;
+  return { ok: true, cost: infra.repairCost };
+}
+
+export function buyGenerator(state: GameState): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  if (state.infrastructure!.generatorOwned) return { ok: false, error: 'Generator already installed.' };
+  if (state.cash < GENERATOR_COST) return { ok: false, error: `Need ${formatMoney(GENERATOR_COST)} cash.` };
+  state.cash -= GENERATOR_COST; state.totalExpenses += GENERATOR_COST;
+  state.infrastructure!.generatorOwned = true;
+  addLedger(state, nextId(state, 'tx_gen'), 'expense', 'Infrastructure', 'Installed backup generator', GENERATOR_COST);
+  grantPlayerXp(state, 60);
+  state.toastText = 'Backup generator installed! Outages now cushioned.'; state.toastTimer = 4;
+  return { ok: true };
+}
+
+export function rejectContractOffer(state: GameState, contractId: string): { ok: boolean; error?: string } {
+  const ctr = state.contracts.find((c) => c.id === contractId);
+  if (!ctr || ctr.status !== 'available') return { ok: false, error: 'Offer not available.' };
+  ctr.status = 'failed';
+  ensureAvailableContracts(state, 3);
+  return { ok: true };
+}
+
+
 // ---------- Deterministic Offline Simulation ----------
 
 export function computeOfflineReport(state: GameState, elapsedSeconds: number): OfflineReport | null {
@@ -2243,17 +3231,26 @@ export function computeOfflineReport(state: GameState, elapsedSeconds: number): 
   const branchIncome = Math.round(proj.branchIncome * daysFraction);
   const salaryExpenses = Math.round(proj.payroll * daysFraction);
   const rentExpenses = Math.round(proj.rent * daysFraction);
+  const electricityExpenses = Math.round(proj.electricity * daysFraction);
+  const maintenanceExpenses = Math.round(proj.maintenance * daysFraction);
+  const loanInterest = Math.round(getOutstandingLoanTotal(state) * LOAN_DAILY_RATE * Math.max(1, Math.round(daysFraction)));
+  const holidayReduced = isHolidayDay(state) ? 0.25 : 1;
+  const adjGross = Math.round(grossRevenue * holidayReduced);
   const operatingExpenses = Math.round(
-    MAINTENANCE_PER_HOUR * simulatedWorkHours + (proj.deptOverhead + proj.branchExpense) * daysFraction
+    MAINTENANCE_PER_HOUR * simulatedWorkHours + (proj.deptOverhead + proj.branchExpense) * daysFraction + electricityExpenses + maintenanceExpenses + loanInterest
   );
-  const netProfit = Math.max(0, grossRevenue + branchIncome - salaryExpenses - rentExpenses - operatingExpenses);
+  const netProfit = Math.max(0, adjGross + branchIncome - salaryExpenses - rentExpenses - operatingExpenses);
 
   return {
     awaySeconds: capped,
     simulatedWorkHours,
     tasksCompleted,
-    grossRevenue,
+    grossRevenue: adjGross,
     branchIncome,
+    electricityExpenses,
+    maintenanceExpenses,
+    loanInterest,
+    equipmentConditionLoss: Math.min(18, Math.round(tasksCompleted * 0.04 * 10) / 10),
     salaryExpenses,
     rentExpenses,
     operatingExpenses,
@@ -2294,6 +3291,10 @@ export function applyOfflineReport(state: GameState, report: OfflineReport): boo
     }
   }
 
+  ensurePhase2Light(state);
+  const condLoss = report.equipmentConditionLoss ?? 0;
+  if (condLoss > 0) for (const eq of state.equipment ?? []) { eq.condition = clamp(Math.round((eq.condition - condLoss) * 10) / 10, 0, 100); if (eq.condition <= 5) eq.broken = true; }
+  if ((report.loanInterest ?? 0) > 0 && state.bank) for (const loan of state.bank.loans) if (loan.status === 'active') loan.remaining += Math.round(loan.remaining * loan.dailyRate * Math.max(1, Math.round(report.simulatedWorkHours / 10)));
   updateMissionProgress(state, 'tasks', report.tasksCompleted);
   updateAchievementProgress(state, 'tasks', report.tasksCompleted);
   updateMissionProgress(state, 'cash_earned', report.grossRevenue + report.branchIncome);
@@ -2325,7 +3326,7 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
     const parsed = JSON.parse(raw) as Partial<GameState>;
     if (
       !parsed ||
-      (parsed.version !== 1 && parsed.version !== SAVE_VERSION) ||
+      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== SAVE_VERSION) ||
       typeof parsed.cash !== 'number' ||
       !Number.isFinite(parsed.cash) ||
       !Array.isArray(parsed.employees) ||
@@ -2378,6 +3379,9 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
           };
         }
       }
+      for (const id of Object.keys(parsed.departments as any)) {
+        if (!(mergedDepartments as any)[id]) (mergedDepartments as any)[id] = { ...(parsed.departments as any)[id], budgetPct: clamp((parsed.departments as any)[id].budgetPct ?? 100, 50, 150) };
+      }
     }
 
     const restored: GameState = {
@@ -2399,6 +3403,16 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
         ...(parsed.officeUpgrades ?? {}),
       },
       departments: mergedDepartments,
+      rooms: Array.isArray((parsed as any).rooms) && (parsed as any).rooms.length > 0 ? (parsed as any).rooms : base.rooms,
+      floors: Array.isArray((parsed as any).floors) && (parsed as any).floors.length > 0 ? (parsed as any).floors : base.floors,
+      equipment: Array.isArray((parsed as any).equipment) ? (parsed as any).equipment : [],
+      candidates: Array.isArray((parsed as any).candidates) ? (parsed as any).candidates : base.candidates,
+      managerRequests: Array.isArray((parsed as any).managerRequests) ? (parsed as any).managerRequests : [],
+      bank: (parsed as any).bank && typeof (parsed as any).bank.balance === 'number' ? (parsed as any).bank : defaultBank(),
+      infrastructure: (parsed as any).infrastructure ?? defaultInfrastructure(),
+      financialHistory: Array.isArray((parsed as any).financialHistory) ? (parsed as any).financialHistory : [],
+      holidays: Array.isArray((parsed as any).holidays) ? (parsed as any).holidays : [...OFFICE_HOLIDAYS],
+      customDepartmentCounter: typeof (parsed as any).customDepartmentCounter === 'number' ? (parsed as any).customDepartmentCounter : 0,
       workstations: mergedWorkstations,
       employees: validEmployees,
       cityProperties:
@@ -2421,6 +3435,7 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
       pendingLevelUp: null,
     };
 
+    ensurePhase2(restored);
     // Release orphaned chair locks & prevent double occupancy
     const claimed = new Set<string>();
     for (const ws of restored.workstations) {
@@ -2452,7 +3467,8 @@ export function loadFromLocalStorage(nowMs = Date.now()): GameState | null {
     const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
     const state = validateAndRestoreGameState(raw);
     if (!state) return null;
-    const elapsedSec = Math.max(0, (nowMs - (state.lastSavedAtMs || nowMs)) / 1000);
+    const rawElapsed = (nowMs - (state.lastSavedAtMs || nowMs)) / 1000;
+    const elapsedSec = Number.isFinite(rawElapsed) ? Math.min(Math.max(0, rawElapsed), MAX_OFFLINE_SECONDS) : 0;
     const report = computeOfflineReport(state, elapsedSec);
     if (report) {
       state.pendingOfflineReport = report;
