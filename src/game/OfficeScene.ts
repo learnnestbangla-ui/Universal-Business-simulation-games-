@@ -114,6 +114,8 @@ export class OfficeSceneController {
   // Loop & FX
   private frameId = 0;
   private disposed = false;
+  private animationQuality: 'low' | 'high' = 'high';
+  private reduceMotion = false;
   private lastTimeMs = performance.now();
   private bubbleBroadcastAcc = 0;
   private gains3D: ActiveGain3D[] = [];
@@ -282,10 +284,22 @@ export class OfficeSceneController {
     this.targetZoom = 1.0;
   }
 
-  public applyGraphicsQuality(quality: 'low' | 'high') {
+  public applyAnimationSettings(quality: 'low' | 'high', reduceMotion: boolean) {
+    this.animationQuality = quality;
+    this.reduceMotion = reduceMotion;
+  }
+
+  public applyGraphicsQuality(quality: 'low' | 'balanced' | 'high') {
     if (this.isSoftwareGl) return;
-    this.renderer.shadowMap.enabled = quality === 'high';
-    this.renderer.setPixelRatio(quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+    const high = quality === 'high';
+    this.renderer.shadowMap.enabled = quality !== 'low';
+    this.renderer.setPixelRatio(high ? Math.min(window.devicePixelRatio || 1, 2) : quality === 'balanced' ? Math.min(window.devicePixelRatio || 1, 1.25) : 1);
+    const shadowSize = high ? 1024 : 512;
+    if (this.sunLight.shadow.mapSize.width !== shadowSize) {
+      this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
   }
 
   private updateCameraProjection() {
@@ -509,6 +523,7 @@ export class OfficeSceneController {
   }
 
   private animateCharacters(state: GameState, nowSec: number) {
+    if (this.reduceMotion || this.animationQuality === 'low') nowSec = 0;
     const sel = this.cb.getSelection();
     for (const emp of state.employees) {
       const rig = this.empRigs.get(emp.id);
@@ -706,6 +721,7 @@ export class OfficeSceneController {
   }
 
   private animateEnvironment(state: GameState, nowSec: number, dt: number) {
+    if (this.reduceMotion || this.animationQuality === 'low') { nowSec = 0; dt = 0; }
     // 1. Moving outdoor cars on front road
     for (const car of this.plantSet.movingCars) {
       car.group.position.x += car.speed * car.dir * dt;

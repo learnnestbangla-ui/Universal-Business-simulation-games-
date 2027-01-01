@@ -194,7 +194,7 @@ export function ManagementModals({
             </div>
             <div className="flex justify-between">
               <span>HQ Task Revenue</span>
-              <span className="tabular-nums text-[#16a34a]">{formatMoney(r.grossRevenue)}</span>
+              <span className="tabular-nums text-[#16a34a]">{formatMoney(r.taskRevenue ?? r.grossRevenue)}</span>
             </div>
             {r.branchIncome > 0 && (
               <div className="flex justify-between">
@@ -202,6 +202,8 @@ export function ManagementModals({
                 <span className="tabular-nums text-[#16a34a]">{formatMoney(r.branchIncome)}</span>
               </div>
             )}
+            {(r.contractPayout ?? 0) > 0 && <div className="flex justify-between"><span>Contract Payouts</span><span className="tabular-nums text-[#16a34a]">{formatMoney(r.contractPayout!)}</span></div>}
+            {(r.corporateIncome ?? 0) > 0 && <div className="flex justify-between"><span>Corporate Portfolio Income</span><span className="tabular-nums text-[#16a34a]">{formatMoney(r.corporateIncome!)}</span></div>}
             <div className="flex justify-between">
               <span>Salaries & Rent</span>
               <span className="tabular-nums text-[#e11d48]">-{formatMoney(r.salaryExpenses + r.rentExpenses)}</span>
@@ -210,9 +212,11 @@ export function ManagementModals({
               <span>Operating Costs</span>
               <span className="tabular-nums text-[#e11d48]">-{formatMoney(r.operatingExpenses)}</span>
             </div>
+            {(r.taxExpenses ?? 0) > 0 && <div className="flex justify-between"><span>Corporate Tax</span><span className="tabular-nums text-[#e11d48]">-{formatMoney(r.taxExpenses!)}</span></div>}
+            {(r.loanInterest ?? 0) > 0 && <div className="flex justify-between"><span>Loan Interest Accrued</span><span className="tabular-nums text-[#e11d48]">{formatMoney(r.loanInterest!)} (debt)</span></div>}
             <div className="border-t-2 border-blue-100 pt-2 flex justify-between text-base">
-              <span className="font-display text-[#1e3a8a]">Net Profit</span>
-              <span className="font-display tabular-nums text-[#16a34a]">{formatMoney(r.netProfit)}</span>
+              <span className="font-display text-[#1e3a8a]">Cash Result</span>
+              <span className={`font-display tabular-nums ${r.netProfit >= 0 ? 'text-[#16a34a]' : 'text-[#e11d48]'}`}>{r.netProfit >= 0 ? '+' : ''}{formatMoney(r.netProfit)}</span>
             </div>
           </div>
           <button
@@ -220,7 +224,7 @@ export function ManagementModals({
             onClick={actions.onCollectOffline}
             className="clay-btn-green w-full cursor-pointer rounded-2xl py-3 font-display text-lg font-bold"
           >
-            Collect {formatMoney(r.netProfit)}
+            {r.netProfit >= 0 ? 'Collect ' : 'Settle Loss '}{formatMoney(Math.abs(r.netProfit))}
           </button>
         </div>
       </ClayModal>
@@ -861,6 +865,13 @@ export function ManagementModals({
           >
             <MapPin className="h-4 w-4" /> City Map ({ownedBranches.length} Branches)
           </button>
+          <button
+            type="button"
+            onClick={() => actions.onOpenModal('corporate')}
+            className="clay-btn-purple flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold"
+          >
+            <Building2 className="h-4 w-4" /> Corporate Empire
+          </button>
           {!state.floorExpanded && (
             <button
               type="button"
@@ -1326,113 +1337,53 @@ export function ManagementModals({
 
   // ---------- Settings ----------
   if (activeModal === 'settings') {
+    const bn = state.settings.language === 'bn';
     return (
-      <ClayModal title="Settings" subtitle="Offline-First Local Persistence" headerAccent="blue" onClose={actions.onClose} maxWidthClass="max-w-md">
+      <ClayModal title={bn ? 'সেটিংস' : 'Settings'} subtitle={bn ? 'স্থানীয় সংরক্ষণ · অডিও · প্রবেশযোগ্যতা' : 'Local saves · audio · accessibility'} headerAccent="blue" onClose={actions.onClose} maxWidthClass="max-w-md">
         <div className="space-y-3">
           <div className="clay-card rounded-2xl p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-bold text-sm text-[#1e3a8a]">
-                {state.settings.soundEnabled ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
-                Sound Effects
-              </div>
-              <button
-                type="button"
-                onClick={() => actions.onUpdateSettings({ soundEnabled: !state.settings.soundEnabled })}
-                className={`${state.settings.soundEnabled ? 'clay-btn-green' : 'clay-nav-btn text-slate-600'} cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold`}
-              >
-                {state.settings.soundEnabled ? 'ON' : 'OFF'}
-              </button>
+              <div className="flex items-center gap-2 font-bold text-sm text-[#1e3a8a]">{state.settings.soundEnabled ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}{bn ? 'শব্দ প্রভাব' : 'Sound Effects'}</div>
+              <button type="button" onClick={() => actions.onUpdateSettings({ soundEnabled: !state.settings.soundEnabled })} className={`${state.settings.soundEnabled ? 'clay-btn-green' : 'clay-nav-btn text-slate-600'} cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold`}>{state.settings.soundEnabled ? 'ON' : 'OFF'}</button>
             </div>
-            <div className="flex items-center gap-2 text-[11px] font-bold text-slate-600">
-              <span>SFX Vol</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(state.settings.sfxVolume * 100)}
-                onChange={(e) => actions.onUpdateSettings({ sfxVolume: Number(e.target.value) / 100 })}
-                className="flex-1 accent-[#2563eb] cursor-pointer"
-              />
-              <span className="tabular-nums w-8 text-right">{Math.round(state.settings.sfxVolume * 100)}%</span>
-            </div>
+            <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600"><span>SFX</span><input aria-label="Sound effects volume" type="range" min={0} max={100} value={Math.round(state.settings.sfxVolume * 100)} onChange={(e) => actions.onUpdateSettings({ sfxVolume: Number(e.target.value) / 100 })} className="flex-1 accent-[#2563eb]" /><span className="tabular-nums w-8 text-right">{Math.round(state.settings.sfxVolume * 100)}%</span></label>
           </div>
 
           <div className="clay-card rounded-2xl p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-bold text-sm text-[#1e3a8a]">
-                <Music className="h-5 w-5" />
-                Ambient Music
-              </div>
-              <button
-                type="button"
-                onClick={() => actions.onUpdateSettings({ musicEnabled: !state.settings.musicEnabled })}
-                className={`${state.settings.musicEnabled ? 'clay-btn-green' : 'clay-nav-btn text-slate-600'} cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold`}
-              >
-                {state.settings.musicEnabled ? 'ON' : 'OFF'}
-              </button>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] font-bold text-slate-600">
-              <span>Music Vol</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(state.settings.musicVolume * 100)}
-                onChange={(e) => actions.onUpdateSettings({ musicVolume: Number(e.target.value) / 100 })}
-                className="flex-1 accent-[#7c3aed] cursor-pointer"
-              />
-              <span className="tabular-nums w-8 text-right">{Math.round(state.settings.musicVolume * 100)}%</span>
-            </div>
+            <div className="flex items-center justify-between"><div className="flex items-center gap-2 font-bold text-sm text-[#1e3a8a]"><Music className="h-5 w-5" />{bn ? 'আবহ সঙ্গীত' : 'Ambient Music'}</div><button type="button" onClick={() => actions.onUpdateSettings({ musicEnabled: !state.settings.musicEnabled })} className={`${state.settings.musicEnabled ? 'clay-btn-green' : 'clay-nav-btn text-slate-600'} cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold`}>{state.settings.musicEnabled ? 'ON' : 'OFF'}</button></div>
+            <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600"><span>Music</span><input aria-label="Music volume" type="range" min={0} max={100} value={Math.round(state.settings.musicVolume * 100)} onChange={(e) => actions.onUpdateSettings({ musicVolume: Number(e.target.value) / 100 })} className="flex-1 accent-[#7c3aed]" /><span className="tabular-nums w-8 text-right">{Math.round(state.settings.musicVolume * 100)}%</span></label>
           </div>
 
-          <div className="clay-card flex items-center justify-between rounded-2xl p-3">
-            <div className="flex items-center gap-2 font-bold text-sm text-[#1e3a8a]">
-              <Cpu className="h-5 w-5" />
-              Graphics Quality
-            </div>
-            <button
-              type="button"
-              onClick={() => actions.onUpdateSettings({ graphicsQuality: state.settings.graphicsQuality === 'high' ? 'low' : 'high' })}
-              className="clay-btn-blue cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold uppercase"
-            >
-              {state.settings.graphicsQuality}
-            </button>
+          <div className="clay-card rounded-2xl p-3 space-y-2">
+            <div className="flex items-center justify-between"><span className="text-sm font-bold text-[#1e3a8a]">{bn ? 'মাস্টার ভলিউম' : 'Master Volume'}</span><button type="button" onClick={() => actions.onUpdateSettings({ masterMuted: !(state.settings.masterMuted ?? false) })} className={`${state.settings.masterMuted ? 'clay-btn-red' : 'clay-btn-green'} cursor-pointer rounded-xl px-3 py-1 text-xs font-extrabold`}>{state.settings.masterMuted ? 'MUTED' : 'MUTE'}</button></div>
+            <input aria-label="Master volume" type="range" min={0} max={100} value={Math.round((state.settings.masterVolume ?? 1) * 100)} onChange={(e) => actions.onUpdateSettings({ masterVolume: Number(e.target.value) / 100 })} className="w-full accent-[#16a34a]" />
           </div>
 
-          <div className="clay-card flex items-center justify-between rounded-2xl p-3">
-            <div className="flex items-center gap-2 font-bold text-sm text-[#1e3a8a]">
-              <Users className="h-5 w-5" />
-              Thought Bubbles
-            </div>
-            <button
-              type="button"
-              onClick={() => actions.onUpdateSettings({ showBubbles: !state.settings.showBubbles })}
-              className={`${state.settings.showBubbles ? 'clay-btn-green' : 'clay-nav-btn text-slate-600'} cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold`}
-            >
-              {state.settings.showBubbles ? 'ON' : 'OFF'}
-            </button>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="clay-card rounded-2xl p-3 text-xs font-bold text-slate-600"><span className="flex items-center gap-1 text-[#1e3a8a]"><Cpu className="h-4 w-4" />{bn ? 'গ্রাফিক্স' : 'Graphics'}</span><select aria-label="Graphics quality" value={state.settings.graphicsQuality} onChange={(e) => actions.onUpdateSettings({ graphicsQuality: e.target.value as 'low' | 'balanced' | 'high' })} className="mt-1 w-full rounded-lg border border-blue-200 bg-white p-2"><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
+            <label className="clay-card rounded-2xl p-3 text-xs font-bold text-slate-600"><span>{bn ? 'অ্যানিমেশন' : 'Animation'}</span><select aria-label="Animation quality" value={state.settings.animationQuality ?? 'high'} onChange={(e) => actions.onUpdateSettings({ animationQuality: e.target.value as 'low' | 'high' })} className="mt-1 w-full rounded-lg border border-blue-200 bg-white p-2"><option value="high">High</option><option value="low">Low</option></select></label>
           </div>
+
+          <div className="clay-card rounded-2xl p-3 space-y-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-[#1e3a8a]"><input type="checkbox" checked={state.settings.reduceMotion ?? false} onChange={(e) => actions.onUpdateSettings({ reduceMotion: e.target.checked })} />{bn ? 'কম গতির মোড' : 'Reduce motion'}</label>
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-600"><span>UI scale</span><input aria-label="UI scale" type="range" min={85} max={120} value={Math.round((state.settings.uiScale ?? 1) * 100)} onChange={(e) => actions.onUpdateSettings({ uiScale: Number(e.target.value) / 100 })} className="flex-1" /><span>{Math.round((state.settings.uiScale ?? 1) * 100)}%</span></label>
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-600"><span>{bn ? 'ভাষা' : 'Language'}</span><select aria-label="Language" value={state.settings.language ?? 'en'} onChange={(e) => actions.onUpdateSettings({ language: e.target.value as 'en' | 'bn' })} className="rounded-lg border border-blue-200 bg-white p-1.5"><option value="en">English</option><option value="bn">বাংলা</option></select></label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => actions.onUpdateSettings({ showBubbles: !state.settings.showBubbles })} className={`${state.settings.showBubbles ? 'clay-btn-green' : 'clay-nav-btn text-slate-600'} cursor-pointer rounded-xl px-3 py-2 text-xs font-extrabold`}>{bn ? 'বুদবুদ' : 'Thought Bubbles'}: {state.settings.showBubbles ? 'ON' : 'OFF'}</button>
+            <button type="button" onClick={() => actions.onUpdateSettings({ tutorialEnabled: !(state.settings.tutorialEnabled ?? true) })} className={`${state.settings.tutorialEnabled !== false ? 'clay-btn-green' : 'clay-nav-btn text-slate-600'} cursor-pointer rounded-xl px-3 py-2 text-xs font-extrabold`}>{bn ? 'গাইড' : 'CEO Guide'}: {state.settings.tutorialEnabled !== false ? 'ON' : 'OFF'}</button>
+          </div>
+          <button type="button" onClick={() => actions.onOpenModal('tutorial')} className="clay-btn-purple w-full cursor-pointer rounded-xl py-2 text-xs font-extrabold">{bn ? 'গাইড খুলুন' : 'Open CEO Guide'}</button>
+          <label className="clay-card flex items-center gap-2 rounded-xl p-3 text-xs font-bold text-slate-600"><input type="checkbox" checked={state.settings.confirmDestructive ?? true} onChange={(e) => actions.onUpdateSettings({ confirmDestructive: e.target.checked })} />{bn ? 'ধ্বংসাত্মক কাজের আগে নিশ্চিত করুন' : 'Confirm before destructive actions'}</label>
 
           <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <button type="button" onClick={actions.onSaveGame} className="clay-btn-green flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold">
-              <Save className="h-4 w-4" /> Save Now
-            </button>
-            <button type="button" onClick={() => actions.onSimulateOffline(4)} className="clay-btn-purple flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold">
-              <Clock className="h-4 w-4" /> Test 4h Away
-            </button>
+            <button type="button" onClick={actions.onSaveGame} className="clay-btn-green flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold"><Save className="h-4 w-4" /> Save Now</button>
+            <button type="button" onClick={() => actions.onSimulateOffline(4)} className="clay-btn-purple flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold"><Clock className="h-4 w-4" /> Test 4h Away</button>
           </div>
-
-          <button type="button" onClick={() => actions.onOpenModal('about')} className="clay-nav-btn w-full cursor-pointer rounded-xl py-2.5 text-xs font-extrabold text-[#1e3a8a]">
-            About Universal Business Empire
-          </button>
-
-          <button
-            type="button"
-            onClick={actions.onResetGame}
-            className="clay-btn-red flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold"
-          >
-            <RotateCcw className="h-4 w-4" /> Reset Company Save
-          </button>
+          <button type="button" onClick={() => actions.onOpenModal('save_recovery')} className="clay-btn-gold w-full cursor-pointer rounded-xl py-2.5 text-xs font-extrabold">Save Recovery & Backup</button>
+          <button type="button" onClick={() => actions.onOpenModal('about')} className="clay-nav-btn w-full cursor-pointer rounded-xl py-2.5 text-xs font-extrabold text-[#1e3a8a]">{bn ? 'অ্যাপ সম্পর্কে' : 'About Universal Business Empire'}</button>
+          <button type="button" onClick={actions.onResetGame} className="clay-btn-red flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-extrabold"><RotateCcw className="h-4 w-4" /> {bn ? 'কোম্পানির সংরক্ষণ রিসেট করুন' : 'Reset Company Save'}</button>
         </div>
       </ClayModal>
     );

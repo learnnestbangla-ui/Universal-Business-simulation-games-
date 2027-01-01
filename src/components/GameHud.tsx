@@ -74,6 +74,9 @@ export function GameHud({
   const isNight = state.clock.hour >= 19 || state.clock.hour < 6;
   const viewedFloor = state.viewFloorId ?? 'floor_1';
   const activeWorkers = state.employees.filter((e) => e.state === 'working').length;
+  const localize = (label: string) => state.settings.language === 'bn'
+    ? (({ Office: 'অফিস', Business: 'ব্যবসা', Mission: 'মিশন', Finance: 'অর্থ', Corp: 'কর্পোরেট', 'City Map': 'সিটি ম্যাপ' } as Record<string, string>)[label] ?? label)
+    : label;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2 sm:p-3">
@@ -441,6 +444,7 @@ export function GameHud({
               { id: 'departments' as ModalId, label: 'Business', icon: Briefcase },
               { id: 'missions' as ModalId, label: 'Mission', icon: Play },
               { id: 'finance' as ModalId, label: 'Finance', icon: Wallet },
+              { id: 'corporate' as ModalId, label: 'Corp', icon: Briefcase },
               { id: 'city_map' as ModalId, label: 'City Map', icon: MapPin },
             ].map((item) => {
               const Icon = item.icon;
@@ -450,13 +454,13 @@ export function GameHud({
                   key={item.label}
                   type="button"
                   onClick={() => onOpenModal(item.id)}
-                  aria-label={item.label}
+                  aria-label={localize(item.label)}
                   className={`${
                     isActive ? 'clay-nav-btn-active' : 'clay-nav-btn text-[#1e3a8a]'
-                  } flex h-12 min-w-[54px] cursor-pointer flex-col items-center justify-center rounded-2xl px-2 sm:min-w-[68px]`}
+                  } flex h-12 min-w-[46px] cursor-pointer flex-col items-center justify-center rounded-2xl px-1 sm:min-w-[68px] sm:px-2`}
                 >
                   <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
-                  <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">{item.label}</span>
+                  <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">{localize(item.label)}</span>
                 </button>
               );
             })}

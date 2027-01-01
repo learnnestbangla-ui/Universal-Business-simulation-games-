@@ -16,7 +16,10 @@ import type {
 } from './types';
 
 export const SAVE_STORAGE_KEY = 'ube_phase1_save_v1';
-export const SAVE_VERSION = 3;
+export const SAVE_BACKUP_KEY = 'ube_phase1_save_v1_backup';
+export const SAVE_RECOVERY_KEY = 'ube_phase1_save_v1_recovery';
+export const SAVE_CORRUPTED_KEY = 'ube_phase1_save_v1_corrupted';
+export const SAVE_VERSION = 4;
 
 // Office interior dimensions (single source of truth for 3D scene & A* grid)
 export const OFFICE_BOUNDS = {

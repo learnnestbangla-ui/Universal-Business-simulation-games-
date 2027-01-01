@@ -27,7 +27,14 @@ export type ModalId =
   | 'level_up'
   | 'save_confirm'
   | 'exit_confirm'
-  | 'furniture_detail';
+  | 'furniture_detail'
+  | 'corporate'
+  | 'executives'
+  | 'board'
+  | 'acquisitions'
+  | 'partnerships'
+  | 'tutorial'
+  | 'save_recovery';
 
 export type DepartmentId =
   | 'management'
@@ -110,6 +117,8 @@ export interface WorkTask {
   completed: boolean;
   baseRevenue: number;
   qualityMultiplier: number;
+  /** Set by the simulation so custom departments cannot borrow another department's task. */
+  departmentId?: DepartmentId;
 }
 
 export interface EmployeeNeeds {
@@ -247,6 +256,8 @@ export interface FinancialSnapshot {
   maintenance: number;
   profit: number;
   cash: number;
+  tax?: number;
+  branchIncome?: number;
 }
 
 
@@ -331,6 +342,7 @@ export interface Employee {
   pendingAfterState?: EmployeeState | null;
   leaveUntilDay?: number;
   totalSalaryEarned?: number;
+  executiveRole?: ExecutiveRole;
 }
 
 export interface Workstation {
@@ -474,6 +486,8 @@ export interface InvestorProposal {
   minEquityPct: number;
 }
 
+export type LedgerFinancialClass = 'operating' | 'financing' | 'transfer' | 'reward' | 'other';
+
 export interface LedgerEntry {
   id: string;
   day: number;
@@ -482,6 +496,8 @@ export interface LedgerEntry {
   category: string;
   description: string;
   amount: number;
+  /** Financing and internal transfers never inflate operating revenue. */
+  financialClass?: LedgerFinancialClass;
 }
 
 export interface Mission {
@@ -531,21 +547,174 @@ export interface OfflineReport {
   salaryExpenses: number;
   rentExpenses: number;
   operatingExpenses: number;
+  /** Signed cash result. Losses are reported, never silently clamped to zero. */
   netProfit: number;
   claimed: boolean;
   electricityExpenses?: number;
   maintenanceExpenses?: number;
   loanInterest?: number;
   equipmentConditionLoss?: number;
+  taskRevenue?: number;
+  contractPayout?: number;
+  taxExpenses?: number;
+  corporateIncome?: number;
+  corporateExpenses?: number;
+  marketMultiplier?: number;
+  settlementKey?: string;
+  periodStartMs?: number;
+  periodEndMs?: number;
+  tasksByDepartment?: Record<string, number>;
+  completedContracts?: Array<{ contractId: string; title: string; clientName: string; rewardCash: number }>;
+  contractProgress?: Array<{ contractId: string; credit: number }>;
+  loanInterestById?: Record<string, number>;
+  accruedExpenses?: number;
 }
 
 export interface GameSettings {
+  /** Legacy SFX switch; masterVolume/masterMuted are the Phase 04 master controls. */
   soundEnabled: boolean;
   musicEnabled: boolean;
   sfxVolume: number; // 0..1
   musicVolume: number; // 0..1
-  graphicsQuality: 'low' | 'high';
+  masterVolume?: number; // 0..1, applied to both buses
+  masterMuted?: boolean;
+  graphicsQuality: 'low' | 'balanced' | 'high';
+  animationQuality?: 'low' | 'high';
+  uiScale?: number; // 0.85..1.2
+  reduceMotion?: boolean;
+  language?: 'en' | 'bn';
+  tutorialEnabled?: boolean;
+  confirmDestructive?: boolean;
   showBubbles: boolean;
+}
+
+export interface TutorialState {
+  active: boolean;
+  completed: boolean;
+  step: number;
+  completedSteps: string[];
+  dismissed: boolean;
+  updatedAtDay: number;
+}
+
+export type ExecutiveRole = 'CEO' | 'CFO' | 'COO' | 'CMO' | 'CTO' | 'CHRO';
+export type BoardSeat = 'executive' | 'independent' | 'investor';
+export type BoardVoteChoice = 'for' | 'against' | 'abstain';
+
+export interface ExecutiveAppointment {
+  id: string;
+  employeeId: string | null;
+  name: string;
+  role: ExecutiveRole;
+  departmentId: DepartmentId | null;
+  appointedDay: number;
+  active: boolean;
+}
+
+export interface BoardMember {
+  id: string;
+  name: string;
+  seat: BoardSeat;
+  influence: number; // 1..3 voting weight
+  relationship: number; // 0..100 corporate politics
+  appointedDay: number;
+}
+
+export interface BoardMotion {
+  id: string;
+  title: string;
+  description: string;
+  kind: 'budget' | 'acquisition' | 'partnership' | 'governance';
+  proposedBy: string;
+  createdDay: number;
+  cost: number;
+  relatedId?: string;
+  status: 'open' | 'approved' | 'rejected';
+  decidedDay?: number;
+  outcome?: string;
+}
+
+export interface BoardVote {
+  id: string;
+  motionId: string;
+  memberId: string;
+  choice: BoardVoteChoice;
+  day: number;
+}
+
+export interface CompetitorCompany {
+  id: string;
+  name: string;
+  sector: string;
+  marketShare: number;
+  valuation: number;
+  reputation: number;
+  aggression: number;
+  lastMoveDay: number;
+  description: string;
+}
+
+export interface AcquisitionOffer {
+  id: string;
+  companyId: string;
+  name: string;
+  sector: string;
+  askingPrice: number;
+  valuation: number;
+  dailyRevenue: number;
+  dailyExpense: number;
+  requiredLevel: number;
+  status: 'available' | 'acquired' | 'declined';
+  description: string;
+}
+
+export interface AcquiredBusiness {
+  id: string;
+  offerId: string;
+  name: string;
+  sector: string;
+  purchasePrice: number;
+  acquiredDay: number;
+  dailyRevenue: number;
+  dailyExpense: number;
+  integrationLevel: number;
+}
+
+export interface Partnership {
+  id: string;
+  name: string;
+  partnerType: 'supplier' | 'distributor' | 'research' | 'logistics';
+  status: 'available' | 'active' | 'declined' | 'expired';
+  setupCost: number;
+  dailyRevenue: number;
+  dailyExpense: number;
+  durationDays: number;
+  startsDay?: number;
+  endsDay?: number;
+  description: string;
+}
+
+export interface CorporateState {
+  executives: ExecutiveAppointment[];
+  boardMembers: BoardMember[];
+  motions: BoardMotion[];
+  boardVotes: BoardVote[];
+  competitors: CompetitorCompany[];
+  acquisitionOffers: AcquisitionOffer[];
+  acquiredBusinesses: AcquiredBusiness[];
+  partnerships: Partnership[];
+  taxRate: number;
+  totalTaxPaid: number;
+  lastTaxDay: number;
+  lastSettlementDay?: number;
+  reputation: number;
+  marketIndex: number;
+  lastMarketUpdateDay: number;
+}
+
+export interface DailyFinancialTotal {
+  revenue: number;
+  expenses: number;
 }
 
 export interface GameClock {
@@ -630,4 +799,16 @@ export interface GameState {
   holidays?: number[];
   customDepartmentCounter?: number;
   viewFloorId?: string;
+  // Phase 04 corporate, onboarding, accounting and recovery slices (optional for legacy literals)
+  corporate?: CorporateState;
+  tutorial?: TutorialState;
+  dailyTotals?: Record<string, DailyFinancialTotal>;
+  saveVersion?: number;
+  saveId?: string;
+  lastOfflineSettlementKey?: string;
+  contractProgress?: Array<{ contractId: string; credit: number }>;
+  loanInterestById?: Record<string, number>;
+  accruedExpenses?: number;
+  saveIntegrity?: string;
+  saveStatus?: 'saved' | 'error' | 'recovered';
 }
