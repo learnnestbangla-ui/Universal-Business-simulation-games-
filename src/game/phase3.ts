@@ -25,6 +25,12 @@ import {
   BOARD_CANDIDATE_SEEDS,
   BRANCH_LOCATIONS,
   BRANCH_TIERS,
+  BRAND_LIMITS,
+  BRAND_PRESETS,
+  DEFAULT_TAX_CONFIG,
+  NEGOTIATION_LIMITS,
+  TAX_SCHEDULE_INFO,
+  VOTING_RIGHTS_INFO,
   CEO_LEADERSHIP_LABELS,
   CEO_SCHEDULE,
   COMPETITOR_SEEDS,
@@ -49,6 +55,8 @@ import {
 import type {
   AcquisitionDeal,
   BoardMember,
+  BrandIdentity,
+  BrandHistoryEntry,
   BoardResolution,
   BoardResolutionKind,
   BoardResolutionStatus,
@@ -58,6 +66,10 @@ import type {
   CeoActivity,
   CeoLeadershipSkill,
   CompetitorCompany,
+  CallEffect,
+  CallKind,
+  CallOption,
+  CorporateCall,
   CorporateEvent,
   CorporateEventKind,
   CorporateMeeting,
@@ -67,7 +79,12 @@ import type {
   ExecutiveRole,
   FundingStage,
   GossipEntry,
+  InvestmentAgreement,
   InvestmentRound,
+  InvestmentTerms,
+  NegotiationRound,
+  NegotiationSession,
+  NegotiationStatus,
   InvestorConversation,
   InvestorProfile,
   MarketIndustry,
@@ -77,6 +94,10 @@ import type {
   Phase3State,
   ReputationState,
   Shareholder,
+  TaxConfig,
+  TaxFiling,
+  TaxReport,
+  VotingRightsLevel,
 } from './phase3Types';
 import type { Employee, GameState, MessageCategory } from './types';
 
@@ -140,7 +161,19 @@ export function defaultReputation(): ReputationState {
     marketCredibility: 45,
     brandRecognition: 35,
     reliability: 58,
-    brandIdentity: { logoMark: 'UBE', primaryColor: '#1d4ed8', secondaryColor: '#f59e0b', tagline: 'Build. Manage. Grow.' },
+    brandIdentity: {
+      companyName: 'Universal Business Empire',
+      logoMark: 'UBE',
+      shape: 'hex',
+      glyph: 'bolt',
+      primaryColor: '#2563eb',
+      secondaryColor: '#1e3a8a',
+      accentColor: '#facc15',
+      tagline: 'Build. Manage. Grow.',
+      presetId: 'classic_blue',
+      imageDataUrl: null,
+      updatedDay: 1,
+    },
     history: [],
   };
 }
@@ -219,6 +252,13 @@ export function defaultPhase3State(state?: GameState): Phase3State {
     corporateEventHistory: [],
     partnerships: [],
     meetings: [],
+    negotiations: [],
+    agreements: [],
+    calls: [],
+    callHistory: [],
+    taxConfig: { ...DEFAULT_TAX_CONFIG },
+    taxFilings: [],
+    brandHistory: [],
     politics: { relationships: [], gossip: [], alliances: [], ceoRelations: {} },
     modifiers: [],
     ticks: {
@@ -274,6 +314,8 @@ export function ensurePhase3(state: GameState): Phase3State {
   p3.acquisitionDeals = Array.isArray(p3.acquisitionDeals) ? p3.acquisitionDeals : [];
   p3.companies = Array.isArray(p3.companies) && p3.companies.length > 0 ? p3.companies : d.companies;
   p3.branches = Array.isArray(p3.branches) ? p3.branches : [];
+  const incomingBrand = (p3.reputation?.brandIdentity ?? null) as Partial<BrandIdentity> | null;
+  const legacyBrandIdentity = !!incomingBrand && !('shape' in incomingBrand);
   p3.reputation = { ...d.reputation, ...(p3.reputation ?? {}) };
   p3.reputation.brandIdentity = { ...d.reputation.brandIdentity, ...(p3.reputation.brandIdentity ?? {}) };
   p3.reputation.history = Array.isArray(p3.reputation.history) ? p3.reputation.history : [];
@@ -281,6 +323,22 @@ export function ensurePhase3(state: GameState): Phase3State {
   p3.corporateEventHistory = Array.isArray(p3.corporateEventHistory) ? p3.corporateEventHistory : [];
   p3.partnerships = Array.isArray(p3.partnerships) ? p3.partnerships : [];
   p3.meetings = Array.isArray(p3.meetings) ? p3.meetings : [];
+  p3.negotiations = Array.isArray(p3.negotiations) ? p3.negotiations : [];
+  p3.agreements = Array.isArray(p3.agreements) ? p3.agreements : [];
+  p3.calls = Array.isArray(p3.calls) ? p3.calls : [];
+  p3.callHistory = Array.isArray(p3.callHistory) ? p3.callHistory : [];
+  p3.taxConfig = { ...DEFAULT_TAX_CONFIG, ...(p3.taxConfig ?? {}) };
+  p3.taxFilings = Array.isArray(p3.taxFilings) ? p3.taxFilings : [];
+  p3.brandHistory = Array.isArray(p3.brandHistory) ? p3.brandHistory : [];
+  // Legacy brand identity (pre-finalization saves only had mark/colours/tagline).
+  const bi = p3.reputation.brandIdentity as Partial<BrandIdentity>;
+  if (!bi.companyName) bi.companyName = state.companyName ?? 'Universal Business Empire';
+  if (!bi.shape) bi.shape = 'hex';
+  if (!bi.glyph) bi.glyph = 'bolt';
+  if (!bi.accentColor) bi.accentColor = '#facc15';
+  if (!bi.presetId || legacyBrandIdentity) bi.presetId = 'custom';
+  if (typeof bi.imageDataUrl === 'undefined') bi.imageDataUrl = null;
+  if (typeof bi.updatedDay !== 'number') bi.updatedDay = state.clock?.day ?? 1;
   p3.politics = { ...{ relationships: [], gossip: [], alliances: [], ceoRelations: {} as Record<string, number> }, ...(p3.politics ?? {}) };
   p3.politics.ceoRelations = p3.politics.ceoRelations ?? {};
   p3.modifiers = Array.isArray(p3.modifiers) ? p3.modifiers : [];
@@ -567,11 +625,6 @@ function repFromEffect(state: GameState, effect: Partial<Record<string, number>>
   }
 }
 
-export function setBrandIdentity(state: GameState, patch: Partial<ReputationState['brandIdentity']>) {
-  const p3 = ensurePhase3Light(state);
-  p3.reputation.brandIdentity = { ...p3.reputation.brandIdentity, ...patch };
-  adjustReputation(state, 'brandRecognition', 1.5, 'Brand identity refreshed');
-}
 
 // ============================================================================
 // 5. Market simulation
@@ -1183,8 +1236,20 @@ export function payDividends(state: GameState, force = false): { ok: boolean; pa
   if (amount < 500) return { ok: false, paid: 0, error: 'Not enough distributable profit for a dividend.' };
   const perShareholder = p3.shareholders
     .filter((s) => s.kind !== 'esop' && s.equityPct > 0)
-    .map((s) => ({ id: s.id, name: s.name, equityPct: s.equityPct, amount: Math.round((amount * s.equityPct) / 100) }));
-  const distributionTotal = perShareholder.reduce((a, s) => a + s.amount, 0);
+    .map((s) => {
+      const base = Math.round((amount * s.equityPct) / 100);
+      // Negotiated dividend preference: preferred investors get their agreed slice first.
+      const agreement = p3.agreements.find((a) => a.investorId === s.id);
+      const preference = agreement ? Math.round((amount * agreement.dividendPreferencePct) / 100) : 0;
+      return { id: s.id, name: s.name, equityPct: s.equityPct, amount: base + preference };
+    });
+  let distributionTotal = perShareholder.reduce((a, s) => a + s.amount, 0);
+  if (distributionTotal > amount) {
+    // Scale back proportionally — a dividend can never exceed the declared pool.
+    const scale = amount / distributionTotal;
+    for (const row of perShareholder) row.amount = Math.floor(row.amount * scale);
+    distributionTotal = perShareholder.reduce((a, s) => a + s.amount, 0);
+  }
   const ceoShare = perShareholder.find((s) => s.id === 'ceo')?.amount ?? 0;
   // Investors receive cash (out of the company); the CEO's dividend goes to the player's cash.
   const externalTotal = distributionTotal - ceoShare;
@@ -1391,10 +1456,13 @@ export function voteOnResolution(state: GameState, resolutionId: string): { ok: 
     const vote = computeBoardVote(state, resolution, member);
     // approximate "requires further information" as an abstention with a note
     resolution.votes[member.id] = vote === ('info_required' as BoardVoteChoice) ? 'abstain' : vote;
-    totalPower += member.votingPower;
-    if (vote === 'for') forPower += member.votingPower;
-    else if (vote === 'against') againstPower += member.votingPower;
-    else abstainPower += member.votingPower;
+    // Negotiated voting-rights clauses (protective/blocking) carry extra board weight.
+    const governanceBonus = getGovernanceWeightBonus(state, member.investorId);
+    const weight = member.votingPower * (1 + governanceBonus);
+    totalPower += weight;
+    if (vote === 'for') forPower += weight;
+    else if (vote === 'against') againstPower += weight;
+    else abstainPower += weight;
   }
   const forPct = totalPower > 0 ? (forPower / totalPower) * 100 : 0;
   const againstPct = totalPower > 0 ? (againstPower / totalPower) * 100 : 0;
@@ -3022,14 +3090,13 @@ export function settleCorporateTax(state: GameState, windowDays = 30): TaxSettle
   const day = state.clock.day;
   if (p3.ticks.taxDay === day) return { ok: false, tax: 0, taxableProfit: 0, error: 'Tax already settled today.' };
   const from = day - windowDays;
-  const taxableProfit = (state.financialHistory ?? [])
-    .filter((h) => h.day > from)
-    .reduce((sum, h) => sum + Math.max(0, h.profit), 0);
+  const taxableProfit = taxableProfitBetween(state, from, day);
   if (taxableProfit <= 0) {
     p3.ticks.taxDay = day;
     return { ok: false, tax: 0, taxableProfit: 0, error: 'No taxable profit in this period.' };
   }
-  const tax = roundMoney(taxableProfit * CORPORATE_TAX_RATE);
+  const ratePct = p3.taxConfig?.ratePct ?? CORPORATE_TAX_RATE * 100;
+  const tax = roundMoney(taxableProfit * (ratePct / 100));
   if (tax <= 0) {
     p3.ticks.taxDay = day;
     return { ok: false, tax: 0, taxableProfit, error: 'Tax amount rounded to zero.' };
@@ -3040,7 +3107,23 @@ export function settleCorporateTax(state: GameState, windowDays = 30): TaxSettle
   if (paid < tax) state.liabilities += tax - paid;
   state.totalExpenses += paid;
   p3.taxPaidTotal += paid;
-  addLedger(state, nextId(state, 'tx_tax'), 'expense', 'Corporate Tax', `22% on ${formatMoney(taxableProfit)} profit`, paid);
+  addLedger(state, nextId(state, 'tx_tax'), 'expense', 'Corporate Tax', `${ratePct}% on ${formatMoney(taxableProfit)} profit`, paid);
+  const filing: TaxFiling = {
+    id: nextId(state, 'tax'),
+    periodStartDay: from,
+    periodEndDay: day,
+    taxableProfit,
+    ratePct,
+    amount: tax,
+    dueDay: day,
+    paidDay: day,
+    paidAmount: paid,
+    penalty: 0,
+    status: 'paid',
+    note: `Settled immediately at ${ratePct}% (file & pay).`,
+  };
+  p3.taxFilings.unshift(filing);
+  if (p3.taxFilings.length > 24) p3.taxFilings.length = 24;
   pushMessage(state, {
     category: 'finance',
     senderName: 'Chief Financial Officer',
@@ -3089,7 +3172,9 @@ export function rolloverPhase3(state: GameState) {
     runBoardCycle(state, day % 20 === 0);
   }
   if (day - p3.ticks.dividendDay >= 30) payDividends(state);
-  if (day > 0 && day % 30 === 0) settleCorporateTax(state);
+  rolloverNegotiations(state);
+  rolloverCalls(state);
+  rolloverTax(state);
 
   generateCorporateEvents(state);
   generatePoliticsEvents(state);
@@ -3186,4 +3271,1395 @@ export function dedupePhase3Messages(state: GameState) {
     seen.add(key);
     return true;
   });
+}
+
+// ============================================================================
+// 21. Brand identity (§14 completion) — logo editor, presets, consistency
+// ============================================================================
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+export function isValidBrandColor(value: string): boolean {
+  return typeof value === 'string' && HEX_COLOR.test(value);
+}
+
+/**
+ * Validates an uploaded logo payload. Kept pure so it can be unit-tested without a DOM:
+ * the component only ever stores what this accepts (data URL, whitelisted type, size cap).
+ */
+export function validateLogoImagePayload(
+  payload: string
+): { ok: boolean; error?: string } {
+  if (typeof payload !== 'string' || payload.length === 0) return { ok: false, error: 'No image data.' };
+  if (payload.length > BRAND_LIMITS.maxImageDataUrlLength) {
+    return { ok: false, error: `Logo is too large (max ${Math.round((BRAND_LIMITS.maxUploadBytes / 1024))} kB).` };
+  }
+  const match = /^data:(image\/[a-z+]+);base64,([A-Za-z0-9+/=]+)$/.exec(payload);
+  if (!match) return { ok: false, error: 'Unsupported file — use a PNG, JPEG or WebP image.' };
+  if (!BRAND_LIMITS.allowedImageTypes.includes(match[1])) {
+    return { ok: false, error: `${match[1]} is not an allowed image type.` };
+  }
+  const binaryLength = Math.floor((match[2].length * 3) / 4);
+  if (binaryLength > BRAND_LIMITS.maxUploadBytes) {
+    return { ok: false, error: `Logo is too large (max ${Math.round(BRAND_LIMITS.maxUploadBytes / 1024)} kB).` };
+  }
+  return { ok: true };
+}
+
+/** Brand completeness/coherence 0..100 — feeds brand-recognition growth. */
+export function getBrandConsistency(state: GameState): number {
+  const p3 = ensurePhase3Light(state);
+  const b = p3.reputation.brandIdentity;
+  let score = 0;
+  if (b.companyName && b.companyName.trim().length >= 3) score += 18;
+  if (b.tagline && b.tagline.trim().length >= 8) score += 18;
+  if (b.logoMark && b.logoMark.trim().length >= 1) score += 14;
+  if (isValidBrandColor(b.primaryColor) && isValidBrandColor(b.secondaryColor)) score += 16;
+  if (b.primaryColor.toLowerCase() !== b.secondaryColor.toLowerCase()) score += 10;
+  if (isValidBrandColor(b.accentColor)) score += 8;
+  if (b.presetId !== 'custom') score += 4;
+  if (b.imageDataUrl && validateLogoImagePayload(b.imageDataUrl).ok) score += 12;
+  const recent = (p3.brandHistory ?? []).filter((h) => state.clock.day - h.day <= 60).length;
+  score += Math.min(6, recent);
+  return Math.round(clamp(score, 0, 100));
+}
+
+export interface BrandUpdateResult {
+  ok: boolean;
+  error?: string;
+  identity?: BrandIdentity;
+}
+
+/** Applies + validates a brand identity patch (colours, name, tagline, mark, logo image). */
+export function setBrandIdentity(state: GameState, patch: Partial<BrandIdentity>): BrandUpdateResult {
+  const p3 = ensurePhase3Light(state);
+  const current = p3.reputation.brandIdentity;
+  const next: BrandIdentity = { ...current, ...patch };
+
+  if (patch.companyName !== undefined) {
+    const name = String(patch.companyName).trim();
+    if (name.length < 2) return { ok: false, error: 'Company name needs at least 2 characters.' };
+    if (name.length > BRAND_LIMITS.maxCompanyNameLength) {
+      return { ok: false, error: `Company name is limited to ${BRAND_LIMITS.maxCompanyNameLength} characters.` };
+    }
+    next.companyName = name;
+  }
+  if (patch.tagline !== undefined) {
+    const tagline = String(patch.tagline).trim();
+    if (tagline.length > BRAND_LIMITS.maxTaglineLength) {
+      return { ok: false, error: `Tagline is limited to ${BRAND_LIMITS.maxTaglineLength} characters.` };
+    }
+    next.tagline = tagline;
+  }
+  if (patch.logoMark !== undefined) {
+    const mark = String(patch.logoMark).trim();
+    if (mark.length < 1) return { ok: false, error: 'Logo mark cannot be empty.' };
+    if (mark.length > BRAND_LIMITS.maxLogoMarkLength) {
+      return { ok: false, error: `Logo mark is limited to ${BRAND_LIMITS.maxLogoMarkLength} characters.` };
+    }
+    next.logoMark = mark.toUpperCase();
+  }
+  for (const key of ['primaryColor', 'secondaryColor', 'accentColor'] as const) {
+    const value = patch[key];
+    if (value !== undefined && !isValidBrandColor(value)) {
+      return { ok: false, error: `${key} must be a #rrggbb colour.` };
+    }
+  }
+  if (patch.imageDataUrl !== undefined && patch.imageDataUrl !== null) {
+    const check = validateLogoImagePayload(patch.imageDataUrl);
+    if (!check.ok) return { ok: false, error: check.error };
+  }
+  if (patch.shape !== undefined) next.shape = patch.shape;
+  if (patch.glyph !== undefined) next.glyph = patch.glyph;
+
+  const before = getBrandConsistency(state);
+  next.updatedDay = state.clock.day;
+  p3.reputation.brandIdentity = next;
+  const after = getBrandConsistency(state);
+  const delta = after - before;
+  if (delta !== 0) adjustReputation(state, 'brandRecognition', clamp(delta / 4, -3, 4), 'Brand identity updated');
+  const history: BrandHistoryEntry = {
+    id: nextId(state, 'brand'),
+    day: state.clock.day,
+    change: describeBrandChange(patch),
+  };
+  p3.brandHistory.unshift(history);
+  if (p3.brandHistory.length > 25) p3.brandHistory.length = 25;
+  if (patch.companyName) state.companyName = next.companyName;
+  return { ok: true, identity: next };
+}
+
+function describeBrandChange(patch: Partial<BrandIdentity>): string {
+  const parts: string[] = [];
+  if (patch.companyName !== undefined) parts.push(`renamed to ${patch.companyName}`);
+  if (patch.tagline !== undefined) parts.push('tagline updated');
+  if (patch.logoMark !== undefined) parts.push(`mark set to ${patch.logoMark}`);
+  if (patch.shape !== undefined || patch.glyph !== undefined) parts.push('logo shape updated');
+  if (patch.primaryColor || patch.secondaryColor || patch.accentColor) parts.push('palette changed');
+  if (patch.imageDataUrl !== undefined) parts.push(patch.imageDataUrl ? 'logo image uploaded' : 'logo image removed');
+  if (patch.presetId) parts.push(`preset ${patch.presetId}`);
+  return parts.length > 0 ? parts.join(', ') : 'brand refreshed';
+}
+
+export function applyBrandPreset(state: GameState, presetId: string): BrandUpdateResult {
+  const preset = BRAND_PRESETS.find((p) => p.id === presetId);
+  if (!preset) return { ok: false, error: 'Unknown brand preset.' };
+  return setBrandIdentity(state, {
+    presetId: preset.id,
+    tagline: preset.tagline,
+    primaryColor: preset.primaryColor,
+    secondaryColor: preset.secondaryColor,
+    accentColor: preset.accentColor,
+    shape: preset.shape,
+    glyph: preset.glyph,
+    logoMark: preset.logoMark,
+  });
+}
+
+// ============================================================================
+// 22. Multi-round investor negotiation (§5 completion)
+// ============================================================================
+
+const VOTING_ORDER: VotingRightsLevel[] = ['none', 'observer', 'protective', 'blocking'];
+
+function votingIndex(level: VotingRightsLevel): number {
+  const idx = VOTING_ORDER.indexOf(level);
+  return idx < 0 ? 0 : idx;
+}
+
+interface InvestorAppetite {
+  targetEquityPct: number;
+  desiredBoardSeats: number;
+  desiredVoting: VotingRightsLevel;
+  desiredLiquidationPct: number;
+  desiredDividendPrefPct: number;
+  fairPreMoney: number;
+  maxPreMoney: number;
+  acceptScore: number;
+  rejectScore: number;
+  patienceStart: number;
+}
+
+/** Everything the investor wants, derived from the profile + live company metrics. */
+export function getInvestorAppetite(state: GameState, inv: InvestorProfile): InvestorAppetite {
+  const valuation = Math.max(1, getCompanyValuation(state));
+  const quality = evaluateCompanyForInvestor(state, inv); // 0..100
+  const cat = INVESTOR_CATEGORY_INFO[inv.category];
+  const stage = getAvailableFundingStage(state) ?? 'seed';
+  const stageInfo = FUNDING_STAGE_INFO[stage];
+
+  const targetEquityPct = clamp(
+    Math.round(((cat.typicalEquity[0] + cat.typicalEquity[1]) / 2) * 10) / 10,
+    inv.minEquityPct,
+    Math.min(inv.maxEquityPct, NEGOTIATION_LIMITS.maxEquityPct)
+  );
+  const boardSeatsByCategory: Record<string, number> = {
+    angel: 0,
+    private: 0,
+    venture_capital: 1,
+    institutional: 1,
+    strategic: 1,
+    corporate_group: 1,
+  };
+  const votingByCategory: Record<string, VotingRightsLevel> = {
+    angel: 'none',
+    private: 'observer',
+    venture_capital: 'observer',
+    institutional: 'protective',
+    strategic: 'protective',
+    corporate_group: 'blocking',
+  };
+  const styleBias: Record<string, number> = {
+    Hard: 1.18,
+    'Data-driven': 1.06,
+    'Founder-friendly': 0.94,
+    Collaborative: 0.98,
+  };
+  const bias = styleBias[inv.negotiationStyle] ?? 1;
+  // A strong company buys the investor's trust: they accept a richer valuation.
+  const qualityPremium = 1 + (quality - 50) / 250;
+  const fairPreMoney = Math.round(valuation * bias * qualityPremium);
+  const maxPreMoney = Math.round(fairPreMoney * (inv.negotiationStyle === 'Founder-friendly' ? 1.05 : 1.2));
+
+  return {
+    targetEquityPct,
+    desiredBoardSeats: boardSeatsByCategory[inv.category] ?? 0,
+    desiredVoting: votingByCategory[inv.category] ?? 'observer',
+    desiredLiquidationPct: clamp(100 + Math.round((stageInfo.typicalEquityPct ?? 10) / 2), 100, NEGOTIATION_LIMITS.maxLiquidationPreferencePct),
+    desiredDividendPrefPct: inv.category === 'institutional' ? 15 : inv.category === 'strategic' ? 10 : inv.category === 'corporate_group' ? 12 : 5,
+    fairPreMoney,
+    maxPreMoney,
+    acceptScore: inv.negotiationStyle === 'Hard' ? 72 : inv.negotiationStyle === 'Founder-friendly' ? 62 : 67,
+    rejectScore: inv.negotiationStyle === 'Hard' ? 44 : 38,
+    patienceStart: clamp(
+      40 +
+        (inv.negotiationStyle === 'Founder-friendly' ? 25 : inv.negotiationStyle === 'Collaborative' ? 15 : inv.negotiationStyle === 'Data-driven' ? 10 : 0) +
+        Math.round((inv.trust - 50) / 3),
+      25,
+      95
+    ),
+  };
+}
+
+export interface NegotiationEvaluation {
+  score: number;
+  verdict: 'accept' | 'counter' | 'reject' | 'withdraw';
+  reason: string;
+  counterTerms?: InvestmentTerms;
+}
+
+function impliedPreMoney(cash: number, equityPct: number): number {
+  if (equityPct <= 0) return 0;
+  return Math.round((cash * (100 - equityPct)) / equityPct);
+}
+
+/** Deterministic scoring of a company offer — no randomness, all real metrics. */
+export function evaluateInvestorOffer(
+  state: GameState,
+  session: NegotiationSession,
+  offer: InvestmentTerms
+): NegotiationEvaluation {
+  const p3 = ensurePhase3Light(state);
+  const inv = p3.investorPool.find((i) => i.id === session.investorId);
+  if (!inv) return { score: 0, verdict: 'withdraw', reason: 'Investor no longer available.' };
+  const app = getInvestorAppetite(state, inv);
+  const companyQuality = evaluateCompanyForInvestor(state, inv) / 100;
+
+  const equityScore = clamp(offer.equityPct / Math.max(0.1, app.targetEquityPct), 0, 1.25) / 1.25;
+  const preMoney = offer.preMoneyValuation > 0 ? offer.preMoneyValuation : impliedPreMoney(offer.cash, offer.equityPct);
+  const valuationScore = clamp(1 - Math.max(0, preMoney / Math.max(1, app.maxPreMoney) - 1) / 0.5, 0, 1);
+  const seatScore = app.desiredBoardSeats === 0 ? 1 : clamp(offer.boardSeats / app.desiredBoardSeats, 0, 1);
+  const votingScore = clamp(votingIndex(offer.votingRights) / Math.max(1, votingIndex(app.desiredVoting)), 0, 1);
+  const governanceScore = (seatScore + votingScore) / 2;
+  const liqScore = clamp(offer.liquidationPreferencePct / Math.max(1, app.desiredLiquidationPct), 0, 1.1) / 1.1;
+  const divScore = app.desiredDividendPrefPct === 0 ? 1 : clamp(offer.dividendPreferencePct / app.desiredDividendPrefPct, 0, 1);
+  const preferenceScore = (liqScore + divScore) / 2;
+  const cashScore = clamp(offer.cash / Math.max(1, Math.min(inv.capitalAvailable, FUNDING_STAGE_INFO[session.stage].typicalRaise * 2)), 0, 1);
+
+  const score = Math.round(
+    100 *
+      (0.30 * equityScore +
+        0.20 * valuationScore +
+        0.14 * governanceScore +
+        0.10 * preferenceScore +
+        0.16 * companyQuality +
+        0.10 * cashScore)
+  );
+
+  // Insults and impossible asks are never "counters".
+  if (offer.equityPct < inv.minEquityPct * 0.6) {
+    return { score, verdict: 'withdraw', reason: `${inv.name} considers ${offer.equityPct}% far below their minimum stake.` };
+  }
+  if (preMoney > app.maxPreMoney * 1.6) {
+    return { score, verdict: 'reject', reason: `The ${formatMoney(preMoney)} pre-money valuation is far above what ${inv.firmName} will pay.` };
+  }
+  if (score >= app.acceptScore) {
+    return { score, verdict: 'accept', reason: `${inv.name} accepts: ${formatMoney(offer.cash)} for ${offer.equityPct}%.` };
+  }
+  if (score <= app.rejectScore && session.rounds.filter((r) => r.by === 'company').length >= 2) {
+    return { score, verdict: 'reject', reason: `${inv.name} walks away from the table.` };
+  }
+  // Counter: move each lever toward the investor's reservation values.
+  const counterEquity = clamp(
+    Math.max(offer.equityPct, app.targetEquityPct),
+    inv.minEquityPct,
+    Math.min(inv.maxEquityPct, NEGOTIATION_LIMITS.maxEquityPct)
+  );
+  const counterCash = clamp(
+    Math.max(offer.cash, Math.round((app.fairPreMoney * counterEquity) / Math.max(0.01, 100 - counterEquity))),
+    NEGOTIATION_LIMITS.minCash,
+    inv.capitalAvailable
+  );
+  const counterTerms: InvestmentTerms = {
+    cash: counterCash,
+    equityPct: Math.round(counterEquity * 10) / 10,
+    preMoneyValuation: clamp(impliedPreMoney(counterCash, counterEquity), 1, app.maxPreMoney),
+    boardSeats: clamp(Math.max(offer.boardSeats, app.desiredBoardSeats), 0, NEGOTIATION_LIMITS.maxBoardSeats),
+    votingRights: votingIndex(offer.votingRights) >= votingIndex(app.desiredVoting) ? offer.votingRights : app.desiredVoting,
+    dividendPreferencePct: clamp(Math.max(offer.dividendPreferencePct, app.desiredDividendPrefPct), 0, NEGOTIATION_LIMITS.maxDividendPreferencePct),
+    liquidationPreferencePct: clamp(
+      Math.max(offer.liquidationPreferencePct, app.desiredLiquidationPct),
+      NEGOTIATION_LIMITS.minLiquidationPreferencePct,
+      NEGOTIATION_LIMITS.maxLiquidationPreferencePct
+    ),
+    deadlineDay: state.clock.day + 3,
+  };
+  return {
+    score,
+    verdict: 'counter',
+    reason: `${inv.name} counters: ${formatMoney(counterTerms.cash)} for ${counterTerms.equityPct}%.`,
+    counterTerms,
+  };
+}
+
+export interface NegotiationStartResult {
+  ok: boolean;
+  error?: string;
+  session?: NegotiationSession;
+}
+
+export function startNegotiation(state: GameState, investorId: string, stageOverride?: FundingStage): NegotiationStartResult {
+  const p3 = ensurePhase3Light(state);
+  const inv = p3.investorPool.find((i) => i.id === investorId);
+  if (!inv) return { ok: false, error: 'Investor not found.' };
+  if (inv.capitalAvailable < NEGOTIATION_LIMITS.minCash) return { ok: false, error: `${inv.name} has no capital available.` };
+  const stage = stageOverride ?? getAvailableFundingStage(state);
+  if (!stage) return { ok: false, error: 'All funding stages are already closed.' };
+  const stageInfo = FUNDING_STAGE_INFO[stage];
+  if (p3.rounds.some((r) => r.stage === stage)) return { ok: false, error: 'That funding stage is already closed.' };
+
+  const existing = p3.negotiations.find((n) => n.investorId === investorId && n.status === 'open');
+  if (existing) return { ok: true, session: existing };
+
+  const app = getInvestorAppetite(state, inv);
+  const openEquity = clamp(app.targetEquityPct, inv.minEquityPct, Math.min(inv.maxEquityPct, NEGOTIATION_LIMITS.maxEquityPct));
+  const openCash = clamp(
+    Math.max(stageInfo.typicalRaise, Math.round((app.fairPreMoney * openEquity) / Math.max(0.01, 100 - openEquity))),
+    NEGOTIATION_LIMITS.minCash,
+    inv.capitalAvailable
+  );
+  const terms: InvestmentTerms = {
+    cash: openCash,
+    equityPct: Math.round(openEquity * 10) / 10,
+    preMoneyValuation: app.fairPreMoney,
+    boardSeats: app.desiredBoardSeats,
+    votingRights: app.desiredVoting,
+    dividendPreferencePct: app.desiredDividendPrefPct,
+    liquidationPreferencePct: app.desiredLiquidationPct,
+    deadlineDay: state.clock.day + NEGOTIATION_LIMITS.defaultDeadlineDays,
+  };
+  const session: NegotiationSession = {
+    id: nextId(state, 'nego'),
+    investorId: inv.id,
+    stage,
+    status: 'open',
+    openedDay: state.clock.day,
+    deadlineDay: terms.deadlineDay,
+    rounds: [
+      {
+        id: nextId(state, 'nego_round'),
+        roundNo: 1,
+        day: state.clock.day,
+        by: 'investor',
+        terms,
+        message: `${inv.name} (${inv.firmName}) opens with ${formatMoney(terms.cash)} for ${terms.equityPct}% at a ${formatMoney(terms.preMoneyValuation)} pre-money valuation, ${terms.boardSeats} board seat(s), ${VOTING_RIGHTS_INFO[terms.votingRights].label.toLowerCase()} rights, ${terms.liquidationPreferencePct}% liquidation preference.`,
+        response: 'pending',
+      },
+    ],
+    standing: terms,
+    companyOffer: null,
+    patience: app.patienceStart,
+    mood: inv.trust >= 55 ? 'warm' : inv.trust >= 40 ? 'neutral' : 'cool',
+    notes: [`Opened from a ${inv.negotiationStyle.toLowerCase()} stance at ${FUNDING_STAGE_INFO[stage].label}.`],
+  };
+  p3.negotiations.unshift(session);
+  if (p3.negotiations.length > 12) p3.negotiations.length = 12;
+  inv.history.unshift(`Day ${state.clock.day}: opened ${FUNDING_STAGE_INFO[stage].label} negotiation`);
+  if (inv.history.length > 30) inv.history.length = 30;
+  return { ok: true, session };
+}
+
+function moodFromPatience(patience: number): NegotiationSession['mood'] {
+  if (patience >= 65) return 'warm';
+  if (patience >= 45) return 'neutral';
+  if (patience >= 22) return 'cool';
+  return 'hostile';
+}
+
+export interface NegotiationActionResult {
+  ok: boolean;
+  error?: string;
+  session?: NegotiationSession;
+  verdict?: NegotiationEvaluation['verdict'];
+  agreement?: InvestmentAgreement;
+  message?: string;
+  pendingBoard?: boolean;
+}
+
+/** Validates a company offer before it ever reaches the investor. */
+export function validateInvestmentTerms(
+  state: GameState,
+  session: NegotiationSession,
+  terms: InvestmentTerms
+): { ok: boolean; error?: string } {
+  const p3 = ensurePhase3Light(state);
+  const inv = p3.investorPool.find((i) => i.id === session.investorId);
+  if (!inv) return { ok: false, error: 'Investor not found.' };
+  if (!Number.isFinite(terms.cash) || terms.cash < NEGOTIATION_LIMITS.minCash) {
+    return { ok: false, error: `Offer must be at least ${formatMoney(NEGOTIATION_LIMITS.minCash)}.` };
+  }
+  if (terms.cash > inv.capitalAvailable) return { ok: false, error: `${inv.name} can only deploy ${formatMoney(inv.capitalAvailable)}.` };
+  if (!Number.isFinite(terms.equityPct) || terms.equityPct <= 0) return { ok: false, error: 'Equity must be greater than 0%.' };
+  if (terms.equityPct > NEGOTIATION_LIMITS.maxEquityPct) return { ok: false, error: `Equity cannot exceed ${NEGOTIATION_LIMITS.maxEquityPct}%.` };
+  const ceo = p3.shareholders.find((sh) => sh.kind === 'ceo') ?? p3.shareholders[0];
+  if (ceo && ceo.equityPct - terms.equityPct < 25) return { ok: false, error: 'CEO would fall below 25% ownership.' };
+  const totalAfter = p3.shareholders.reduce((a, sh) => a + (sh.kind === 'ceo' ? 0 : sh.equityPct), 0) + terms.equityPct;
+  if (totalAfter > 75.01) return { ok: false, error: 'No room for that much equity — other shareholders already hold the rest.' };
+  if (!Number.isFinite(terms.preMoneyValuation) || terms.preMoneyValuation <= 0) {
+    return { ok: false, error: 'Pre-money valuation must be positive.' };
+  }
+  const fair = Math.max(1, getCompanyValuation(state));
+  if (terms.preMoneyValuation > fair * 4) return { ok: false, error: 'That valuation is not credible for this company.' };
+  if (terms.preMoneyValuation < fair * 0.4) return { ok: false, error: 'That valuation gives away too much value — raise it.' };
+  if (terms.boardSeats < 0 || terms.boardSeats > NEGOTIATION_LIMITS.maxBoardSeats) {
+    return { ok: false, error: `Board seats must be 0–${NEGOTIATION_LIMITS.maxBoardSeats}.` };
+  }
+  if (votingIndex(terms.votingRights) < 0) return { ok: false, error: 'Unknown voting rights level.' };
+  if (terms.dividendPreferencePct < 0 || terms.dividendPreferencePct > NEGOTIATION_LIMITS.maxDividendPreferencePct) {
+    return { ok: false, error: `Dividend preference must be 0–${NEGOTIATION_LIMITS.maxDividendPreferencePct}%.` };
+  }
+  if (
+    terms.liquidationPreferencePct < NEGOTIATION_LIMITS.minLiquidationPreferencePct ||
+    terms.liquidationPreferencePct > NEGOTIATION_LIMITS.maxLiquidationPreferencePct
+  ) {
+    return {
+      ok: false,
+      error: `Liquidation preference must be ${NEGOTIATION_LIMITS.minLiquidationPreferencePct}–${NEGOTIATION_LIMITS.maxLiquidationPreferencePct}%.`,
+    };
+  }
+  if (!Number.isFinite(terms.deadlineDay) || terms.deadlineDay < state.clock.day + 1) {
+    return { ok: false, error: 'The deadline must be at least one day from now.' };
+  }
+  if (terms.deadlineDay > state.clock.day + NEGOTIATION_LIMITS.maxDeadlineDays) {
+    return { ok: false, error: `Deadlines are limited to ${NEGOTIATION_LIMITS.maxDeadlineDays} days.` };
+  }
+  return { ok: true };
+}
+
+function normalizeTerms(terms: InvestmentTerms): InvestmentTerms {
+  return {
+    cash: Math.round(terms.cash),
+    equityPct: Math.round(terms.equityPct * 100) / 100,
+    preMoneyValuation: Math.round(terms.preMoneyValuation),
+    boardSeats: Math.round(clamp(terms.boardSeats, 0, NEGOTIATION_LIMITS.maxBoardSeats)),
+    votingRights: terms.votingRights,
+    dividendPreferencePct: Math.round(clamp(terms.dividendPreferencePct, 0, NEGOTIATION_LIMITS.maxDividendPreferencePct)),
+    liquidationPreferencePct: Math.round(terms.liquidationPreferencePct),
+    deadlineDay: Math.round(terms.deadlineDay),
+  };
+}
+
+/** Company sends a counter-offer; the investor scores it and accepts, counters, rejects or withdraws. */
+export function proposeNegotiationTerms(
+  state: GameState,
+  sessionId: string,
+  offer: Partial<InvestmentTerms>
+): NegotiationActionResult {
+  const p3 = ensurePhase3Light(state);
+  const session = p3.negotiations.find((n) => n.id === sessionId);
+  if (!session) return { ok: false, error: 'Negotiation not found.' };
+  if (session.status !== 'open') return { ok: false, error: `This negotiation is already ${session.status}.` };
+  if (state.clock.day > session.deadlineDay) {
+    session.status = 'expired';
+    return { ok: false, error: 'The negotiation deadline has passed.' };
+  }
+  const companyRounds = session.rounds.filter((r) => r.by === 'company').length;
+  if (companyRounds >= NEGOTIATION_LIMITS.maxRounds) {
+    return { ok: false, error: 'The investor will not take more rounds — accept their terms or walk away.' };
+  }
+  const terms = normalizeTerms({ ...session.standing, ...offer });
+  const check = validateInvestmentTerms(state, session, terms);
+  if (!check.ok) return { ok: false, error: check.error };
+
+  const evaluation = evaluateInvestorOffer(state, session, terms);
+  const message = evaluation.reason;
+  const round: NegotiationRound = {
+    id: nextId(state, 'nego_round'),
+    roundNo: session.rounds.length + 1,
+    day: state.clock.day,
+    by: 'company',
+    terms,
+    message,
+    response: evaluation.verdict === 'accept' ? 'accepted' : evaluation.verdict === 'counter' ? 'countered' : evaluation.verdict === 'reject' ? 'rejected' : 'withdrawn',
+  };
+  session.rounds.push(round);
+  session.companyOffer = terms;
+  const patienceCost = 10 + (session.standing.equityPct - terms.equityPct) * 0.6;
+  session.patience = clamp(session.patience - Math.max(3, patienceCost), 0, 100);
+  session.mood = moodFromPatience(session.patience);
+
+  if (evaluation.verdict === 'accept') {
+    session.standing = terms;
+    return applyNegotiationAgreement(state, session, terms, round.id);
+  }
+  if (evaluation.verdict === 'counter' && evaluation.counterTerms) {
+    session.standing = evaluation.counterTerms;
+    session.deadlineDay = Math.max(session.deadlineDay, evaluation.counterTerms.deadlineDay);
+    session.rounds.push({
+      id: nextId(state, 'nego_round'),
+      roundNo: session.rounds.length + 1,
+      day: state.clock.day,
+      by: 'investor',
+      terms: evaluation.counterTerms,
+      message,
+      response: 'pending',
+    });
+    session.notes.unshift(`Day ${state.clock.day}: investor countered (${evaluation.score}/100 fit).`);
+    if (session.notes.length > 12) session.notes.length = 12;
+    return { ok: true, session, verdict: 'counter', message };
+  }
+  session.status = evaluation.verdict === 'reject' ? 'rejected' : 'withdrawn';
+  session.closedReason = message;
+  const inv = p3.investorPool.find((i) => i.id === session.investorId);
+  if (inv) {
+    inv.trust = clamp(inv.trust - 4, 0, 100);
+    inv.history.unshift(`Day ${state.clock.day}: ${session.status} negotiation — ${message}`);
+    if (inv.history.length > 30) inv.history.length = 30;
+  }
+  pushMessage(state, {
+    senderName: inv?.name ?? 'Investor',
+    senderRole: inv?.firmName ?? 'Investor',
+    category: 'investor',
+    subject: `Negotiation ${session.status}`,
+    body: message,
+  });
+  return { ok: true, session, verdict: evaluation.verdict, message };
+}
+
+/** Accepts the investor's standing offer as-is and books the round. */
+export function acceptInvestorOffer(state: GameState, sessionId: string): NegotiationActionResult {
+  const p3 = ensurePhase3Light(state);
+  const session = p3.negotiations.find((n) => n.id === sessionId);
+  if (!session) return { ok: false, error: 'Negotiation not found.' };
+  if (session.status !== 'open') return { ok: false, error: `This negotiation is already ${session.status}.` };
+  if (state.clock.day > session.deadlineDay) {
+    session.status = 'expired';
+    return { ok: false, error: 'The negotiation deadline has passed.' };
+  }
+  const terms = session.standing;
+  const check = validateInvestmentTerms(state, session, terms);
+  if (!check.ok) return { ok: false, error: check.error };
+  const round: NegotiationRound = {
+    id: nextId(state, 'nego_round'),
+    roundNo: session.rounds.length + 1,
+    day: state.clock.day,
+    by: 'company',
+    terms,
+    message: 'Company accepted the standing offer.',
+    response: 'accepted',
+  };
+  session.rounds.push(round);
+  return applyNegotiationAgreement(state, session, terms, round.id);
+}
+
+export function rejectNegotiation(state: GameState, sessionId: string, reason = 'Company declined the terms'): NegotiationActionResult {
+  const p3 = ensurePhase3Light(state);
+  const session = p3.negotiations.find((n) => n.id === sessionId);
+  if (!session) return { ok: false, error: 'Negotiation not found.' };
+  if (session.status !== 'open') return { ok: false, error: `This negotiation is already ${session.status}.` };
+  session.status = 'rejected';
+  session.closedReason = reason;
+  const inv = p3.investorPool.find((i) => i.id === session.investorId);
+  if (inv) {
+    inv.trust = clamp(inv.trust - 7, 0, 100);
+    inv.history.unshift(`Day ${state.clock.day}: company declined — ${reason}`);
+    if (inv.history.length > 30) inv.history.length = 30;
+  }
+  session.notes.unshift(`Day ${state.clock.day}: ${reason}.`);
+  return { ok: true, session, message: reason };
+}
+
+/** Books the accepted terms: equity, cash, board rights, ledger, achievements. */
+function applyNegotiationAgreement(
+  state: GameState,
+  session: NegotiationSession,
+  terms: InvestmentTerms,
+  roundId: string
+): NegotiationActionResult {
+  const p3 = ensurePhase3Light(state);
+  const inv = p3.investorPool.find((i) => i.id === session.investorId);
+  if (!inv) return { ok: false, error: 'Investor not found.' };
+  if (session.agreementId) return { ok: false, error: 'This negotiation was already accepted.' };
+  if (p3.rounds.some((r) => r.stage === session.stage)) {
+    session.status = 'rejected';
+    session.closedReason = 'That funding stage was closed by another investor.';
+    return { ok: false, error: 'That funding stage is already closed.' };
+  }
+  const check = validateInvestmentTerms(state, session, terms);
+  if (!check.ok) return { ok: false, error: check.error };
+
+  const requiresBoard = session.stage === 'series_b' || session.stage === 'series_c' || session.stage === 'growth' || session.stage === 'strategic';
+  if (requiresBoard && !consumeApproval(state, 'capital_raise', { stage: session.stage })) {
+    const res = createBoardResolution(
+      state,
+      'capital_raise',
+      { stage: session.stage, cash: terms.cash, equityPct: terms.equityPct, investorId: inv.id },
+      `${FUNDING_STAGE_INFO[session.stage].label} approval`,
+      `Authorise a negotiated ${FUNDING_STAGE_INFO[session.stage].label} of ${formatMoney(terms.cash)} for ${terms.equityPct}% equity led by ${inv.firmName}.`,
+      50
+    );
+    session.notes.unshift(`Day ${state.clock.day}: board resolution "${res.title}" opened before closing.`);
+    return {
+      ok: false,
+      pendingBoard: true,
+      error: `Board approval required. Resolution "${res.title}" opened — vote it from the Board tab, then accept again.`,
+      session,
+    };
+  }
+
+  const ceo = p3.shareholders.find((sh) => sh.kind === 'ceo') ?? p3.shareholders[0];
+  const existing = p3.shareholders.find((sh) => sh.id === inv.id);
+  const previousCeo = ceo.equityPct;
+  if (existing) {
+    existing.equityPct += terms.equityPct;
+    existing.investedCash += terms.cash;
+  } else {
+    p3.shareholders.push({ id: inv.id, name: inv.name, kind: 'investor', equityPct: terms.equityPct, investedCash: terms.cash });
+  }
+  ceo.equityPct -= terms.equityPct;
+  normalizeShareholders(state);
+  const equityCheck = validateEquity(state);
+  if (!equityCheck.ok) {
+    // Roll back — ownership must never be left in an invalid state.
+    ceo.equityPct = previousCeo;
+    if (existing) {
+      existing.equityPct -= terms.equityPct;
+      existing.investedCash -= terms.cash;
+    } else {
+      p3.shareholders = p3.shareholders.filter((sh) => sh.id !== inv.id);
+    }
+    normalizeShareholders(state);
+    return { ok: false, error: equityCheck.error };
+  }
+
+  const valuation = terms.preMoneyValuation > 0 ? terms.preMoneyValuation : getCompanyValuation(state);
+  inv.capitalAvailable = Math.max(0, inv.capitalAvailable - terms.cash);
+  inv.committedCapital += terms.cash;
+  inv.investedEquityPct += terms.equityPct;
+  inv.relationship = 'invested';
+  inv.trust = clamp(inv.trust + 6, 0, 100);
+  inv.confidence = clamp(inv.confidence + 8, 0, 100);
+  inv.history.unshift(
+    `Day ${state.clock.day}: agreed ${formatMoney(terms.cash)} for ${terms.equityPct}% (${VOTING_RIGHTS_INFO[terms.votingRights].label.toLowerCase()}, ${terms.boardSeats} seat(s))`
+  );
+  if (inv.history.length > 30) inv.history.length = 30;
+
+  state.cash += terms.cash;
+  state.investorCapital += terms.cash;
+  addLedger(
+    state,
+    nextId(state, 'tx_invnego'),
+    'income',
+    'Investment',
+    `${FUNDING_STAGE_INFO[session.stage].label} — ${inv.firmName} (${terms.equityPct}% equity, negotiated)`,
+    terms.cash
+  );
+
+  const round: InvestmentRound = {
+    id: nextId(state, 'round'),
+    stage: session.stage,
+    day: state.clock.day,
+    cashRaised: terms.cash,
+    equityPct: terms.equityPct,
+    preMoneyValuation: Math.round(valuation),
+    postMoneyValuation: Math.round(valuation + terms.cash),
+    leadInvestorId: inv.id,
+    investorIds: [inv.id],
+    terms: `Negotiated · ${VOTING_RIGHTS_INFO[terms.votingRights].label} · ${terms.liquidationPreferencePct}% liquidation pref · ${terms.dividendPreferencePct}% dividend pref`,
+  };
+  p3.rounds.push(round);
+
+  let boardSeatAwarded = false;
+  if (terms.boardSeats > 0 && !p3.board.some((m) => m.investorId === inv.id)) {
+    const seats: BoardMember[] = [];
+    for (let i = 0; i < terms.boardSeats; i++) {
+      seats.push({
+        id: nextId(state, 'board_inv'),
+        name: i === 0 ? inv.name : `${inv.firmName} nominee ${i + 1}`,
+        age: clamp(inv.age + i, 25, 70),
+        appearance: { ...DEFAULT_APPEARANCE },
+        seat: 'investor',
+        expertise: inv.industries[0] ?? 'Finance',
+        personality: inv.personality,
+        experienceYears: 8 + i * 3,
+        votingPower: 1 + VOTING_RIGHTS_INFO[terms.votingRights].boardWeightBonus,
+        relationshipWithCeo: clamp(Math.round(inv.trust), 0, 100),
+        investorId: inv.id,
+        appointedDay: state.clock.day,
+        stipendPerDay: 120,
+        biography: `${inv.name} of ${inv.firmName} joins the board under the ${FUNDING_STAGE_INFO[session.stage].label} agreement (${VOTING_RIGHTS_INFO[terms.votingRights].label.toLowerCase()} rights).`,
+      });
+    }
+    p3.board.push(...seats);
+    boardSeatAwarded = true;
+  }
+
+  const agreement: InvestmentAgreement = {
+    id: nextId(state, 'agreement'),
+    sessionId: session.id,
+    investorId: inv.id,
+    investorName: inv.name,
+    firmName: inv.firmName,
+    stage: session.stage,
+    day: state.clock.day,
+    terms,
+    cashRaised: terms.cash,
+    equityPct: terms.equityPct,
+    boardSeatAwarded,
+    votingRights: terms.votingRights,
+    dividendPreferencePct: terms.dividendPreferencePct,
+    liquidationPreferencePct: terms.liquidationPreferencePct,
+  };
+  p3.agreements.unshift(agreement);
+  if (p3.agreements.length > 20) p3.agreements.length = 20;
+  session.agreementId = agreement.id;
+  session.status = 'accepted';
+  session.standing = terms;
+  session.closedReason = `Signed on day ${state.clock.day}.`;
+
+  gainCeoXp(state, 160);
+  improveCeoSkill(state, 'finance', 1.5);
+  improveCeoSkill(state, 'strategy', 1);
+  logCeoDecision(
+    state,
+    `${FUNDING_STAGE_INFO[session.stage].label} negotiated`,
+    `${formatMoney(terms.cash)} for ${terms.equityPct}%`,
+    `${inv.firmName} · ${VOTING_RIGHTS_INFO[terms.votingRights].label} rights · ${terms.boardSeats} board seat(s). CEO now owns ${Math.round(ceo.equityPct)}%.`,
+    'investor'
+  );
+  adjustReputation(state, 'investorConfidence', 5, 'Negotiated funding closed');
+  adjustReputation(state, 'marketCredibility', 3, 'Negotiated funding closed');
+  adjustCeoRelation(state, inv.id, 6);
+  pushMessage(state, {
+    senderName: inv.name,
+    senderRole: inv.firmName,
+    category: 'investor',
+    subject: `${FUNDING_STAGE_INFO[session.stage].label} signed — ${formatMoney(terms.cash)}`,
+    body: `Negotiation closed after ${session.rounds.length} rounds. ${inv.firmName} invested ${formatMoney(terms.cash)} for ${terms.equityPct}% at a ${formatMoney(terms.preMoneyValuation)} pre-money valuation, with ${VOTING_RIGHTS_INFO[terms.votingRights].label.toLowerCase()} rights${terms.boardSeats > 0 ? ` and ${terms.boardSeats} board seat(s)` : ''}.`,
+  });
+  state.toastText = `${FUNDING_STAGE_INFO[session.stage].label} signed: +${formatMoney(terms.cash)}!`;
+  state.toastTimer = 5;
+  checkCeoAchievements(state);
+  return { ok: true, session, verdict: 'accept', agreement, message: session.closedReason };
+}
+
+export function rolloverNegotiations(state: GameState) {
+  const p3 = ensurePhase3Light(state);
+  for (const session of p3.negotiations) {
+    if (session.status !== 'open') continue;
+    session.patience = clamp(session.patience - 2, 0, 100);
+    session.mood = moodFromPatience(session.patience);
+    if (state.clock.day > session.deadlineDay) {
+      session.status = 'expired';
+      session.closedReason = 'Deadline passed without agreement.';
+      const inv = p3.investorPool.find((i) => i.id === session.investorId);
+      if (inv) {
+        inv.trust = clamp(inv.trust - 3, 0, 100);
+        inv.history.unshift(`Day ${state.clock.day}: negotiation expired`);
+        if (inv.history.length > 30) inv.history.length = 30;
+      }
+      pushMessage(state, {
+        senderName: 'Investor Relations',
+        senderRole: 'Office of the CEO',
+        category: 'investor',
+        subject: 'Negotiation expired',
+        body: `${session.investorId} let the deadline pass — the term sheet is off the table.`,
+      });
+    } else if (session.patience <= 0) {
+      session.status = 'withdrawn';
+      session.closedReason = 'Investor ran out of patience.';
+      pushMessage(state, {
+        senderName: 'Investor Relations',
+        senderRole: 'Office of the CEO',
+        category: 'investor',
+        subject: 'Investor withdrew',
+        body: 'An investor walked away from an open negotiation after too many rounds.',
+      });
+    }
+  }
+}
+
+export function getOpenNegotiation(state: GameState, investorId: string): NegotiationSession | undefined {
+  return ensurePhase3Light(state).negotiations.find((n) => n.investorId === investorId && n.status === 'open');
+}
+
+/** Human-readable final agreement / live state summary for the UI. */
+export function getNegotiationSummary(state: GameState, sessionId: string): { lines: string[]; standing: InvestmentTerms | null; patience: number; mood: string; deadlineDay: number } {
+  const p3 = ensurePhase3Light(state);
+  const session = p3.negotiations.find((n) => n.id === sessionId);
+  if (!session) return { lines: [], standing: null, patience: 0, mood: 'neutral', deadlineDay: 0 };
+  const inv = p3.investorPool.find((i) => i.id === session.investorId);
+  const t = session.standing;
+  const implied = impliedPreMoney(t.cash, t.equityPct);
+  const lines = [
+    `Investor: ${inv?.name ?? 'Unknown'} · ${inv?.firmName ?? ''}`,
+    `Stage: ${FUNDING_STAGE_INFO[session.stage].label} · status: ${session.status}`,
+    `Standing offer: ${formatMoney(t.cash)} for ${t.equityPct}% (implied ${formatMoney(implied)} pre-money)`,
+    `Board seats: ${t.boardSeats} · rights: ${VOTING_RIGHTS_INFO[t.votingRights].label}`,
+    `Liquidation preference: ${t.liquidationPreferencePct}% · dividend preference: ${t.dividendPreferencePct}%`,
+    `Deadline: day ${session.deadlineDay} · patience ${Math.round(session.patience)}/100 (${session.mood})`,
+    `Rounds: ${session.rounds.length}`,
+  ];
+  return { lines, standing: t, patience: session.patience, mood: session.mood, deadlineDay: session.deadlineDay };
+}
+
+/** Extra board weight bought through voting-rights clauses (protective/blocking). */
+export function getGovernanceWeightBonus(state: GameState, investorId: string | null): number {
+  if (!investorId) return 0;
+  const p3 = ensurePhase3Light(state);
+  const agreement = p3.agreements.find((a) => a.investorId === investorId);
+  if (!agreement) return 0;
+  return VOTING_RIGHTS_INFO[agreement.votingRights]?.boardWeightBonus ?? 0;
+}
+
+// ============================================================================
+// 23. Corporate communication — simulated calls with real outcomes
+// ============================================================================
+
+function callEffect(reason: string): CallEffect {
+  return { note: reason };
+}
+
+function buildInvestorCall(state: GameState): CorporateCall | null {
+  const p3 = ensurePhase3Light(state);
+  const openNego = p3.negotiations.find((n) => n.status === 'open');
+  const candidate = openNego
+    ? p3.investorPool.find((i) => i.id === openNego.investorId)
+    : p3.investorPool.filter((i) => i.trust >= 45).sort((a, b) => b.confidence - a.confidence)[0];
+  if (!candidate) return null;
+  const subject = openNego ? 'Term sheet follow-up' : 'Market check-in';
+  return {
+    id: '',
+    kind: 'investor',
+    fromId: candidate.id,
+    fromName: candidate.name,
+    fromRole: candidate.firmName,
+    subject,
+    opening: openNego
+      ? `${candidate.name} is calling about the ${FUNDING_STAGE_INFO[openNego.stage].label} negotiation — they want a decision and are hinting at a slightly better valuation if you move today.`
+      : `${candidate.name} from ${candidate.firmName} is calling. They like the ${formatMoney(getCompanyValuation(state))} valuation and want to hear your growth plan.`,
+    day: state.clock.day,
+    hour: state.clock.hour,
+    expiresHour: state.clock.hour + 2,
+    priority: openNego ? 'high' : 'normal',
+    status: 'ringing',
+    options: [
+      {
+        id: 'hear_out',
+        label: 'Hear them out',
+        hint: 'Listen and take the meeting — builds trust, costs a little time.',
+        effectSummary: `+6 trust · ${openNego ? '+8 patience on the open negotiation' : 'better future terms'}`,
+        effects: [{ trustDelta: 6, note: openNego ? 'Patience improved on the live negotiation.' : 'Investor warmed to the company.' }],
+      },
+      {
+        id: 'push_back',
+        label: 'Push back on valuation',
+        hint: 'Tell them the valuation is too low — risky with this personality.',
+        effectSummary: '+4 investor confidence if relationship is strong · −5 otherwise',
+        effects: [
+          { trustDelta: candidate.negotiationStyle === 'Founder-friendly' ? -3 : -5, reputationMetric: 'investorConfidence', reputationDelta: candidate.trust > 60 ? 3 : -2, note: 'You defended the valuation.' },
+        ],
+      },
+      {
+        id: 'decline_call',
+        label: 'Decline the call',
+        hint: 'No time right now — they will remember it.',
+        effectSummary: '−8 trust',
+        effects: [{ trustDelta: -8, note: 'Call declined.' }],
+      },
+    ],
+  };
+}
+
+function buildBoardCall(state: GameState): CorporateCall | null {
+  const p3 = ensurePhase3Light(state);
+  const pending = p3.resolutions.filter((r) => r.status === 'pending');
+  if (pending.length === 0) return null;
+  const chair = p3.board.find((m) => m.seat === 'independent') ?? p3.board[0];
+  if (!chair) return null;
+  return {
+    id: '',
+    kind: 'board',
+    fromId: chair.id,
+    fromName: chair.name,
+    fromRole: 'Board of Directors',
+    subject: `${pending.length} resolution(s) awaiting your vote`,
+    opening: `${chair.name} is calling from the board. "${pending[0].title}" is still pending — the board wants the CEO's position before the next session.`,
+    day: state.clock.day,
+    hour: state.clock.hour,
+    expiresHour: state.clock.hour + 2,
+    priority: pending.length > 1 ? 'high' : 'normal',
+    status: 'ringing',
+    options: [
+      {
+        id: 'commit_vote',
+        label: 'Commit to a vote today',
+        hint: 'The board expects action — resolutions get voted at the next cycle.',
+        effectSummary: '+4 board relations · next board cycle auto-votes',
+        effects: [{ note: 'Board will vote at the next cycle.', decision: 'Committed to vote on pending resolutions.' }],
+      },
+      {
+        id: 'ask_time',
+        label: 'Ask for more information',
+        hint: 'Defer the decision — the board may postpone.',
+        effectSummary: '−2 reputation · resolution postponed',
+        effects: [{ reputationMetric: 'marketCredibility', reputationDelta: -2, note: 'Asked the board to defer.' }],
+      },
+    ],
+  };
+}
+
+function buildExecutiveCall(state: GameState): CorporateCall | null {
+  const p3 = ensurePhase3Light(state);
+  const exec = p3.executives.filter((e) => e.appointedDay > 0).sort((a, b) => a.performance - b.performance)[0];
+  if (!exec) return null;
+  return {
+    id: '',
+    kind: 'executive',
+    fromId: exec.id,
+    fromName: exec.name,
+    fromRole: exec.role,
+    subject: exec.performance < 55 ? 'Escalation: team performance' : 'Weekly executive check-in',
+    opening:
+      exec.performance < 55
+        ? `${exec.name} (${exec.role}) is calling: "${exec.title} is behind target and the team is picking up the stress. I need either budget or breathing room."`
+        : `${exec.name} (${exec.role}) is calling with a quick update — the team is performing and they want to push for a stretch target.`,
+    day: state.clock.day,
+    hour: state.clock.hour,
+    expiresHour: state.clock.hour + 2,
+    priority: exec.performance < 55 ? 'urgent' : 'low',
+    status: 'ringing',
+    options: [
+      {
+        id: 'support_team',
+        label: 'Give the team support',
+        hint: 'Small operating cost for a real short-term productivity lift.',
+        effectSummary: '−$1 200 · +6% productivity for 3 days',
+        effects: [{ cashDelta: -1200, productivityMul: 1.06, modifierLabel: `${exec.role} support package`, note: 'Team supported.' }],
+      },
+      {
+        id: 'demand_results',
+        label: 'Demand results',
+        hint: 'No spend — morale takes the hit.',
+        effectSummary: '−4 happiness · +4% productivity for 2 days',
+        effects: [{ happinessDelta: -4, productivityMul: 1.04, modifierLabel: `${exec.role} stretch target`, note: 'Stretch target set.' }],
+      },
+      {
+        id: 'listen',
+        label: 'Just listen',
+        hint: 'Cheap, neutral, builds loyalty.',
+        effectSummary: '+3 loyalty · no cost',
+        effects: [{ note: 'Listened to the executive.', decision: 'Executive check-in call held.' }],
+      },
+    ],
+  };
+}
+
+function buildCompetitorCall(state: GameState): CorporateCall | null {
+  const p3 = ensurePhase3Light(state);
+  const rival = [...p3.competitors].sort((a, b) => b.marketSharePct - a.marketSharePct)[0];
+  if (!rival) return null;
+  return {
+    id: '',
+    kind: 'competitor',
+    fromId: rival.id,
+    fromName: 'Market Analyst Desk',
+    fromRole: 'Competitive intelligence',
+    subject: `${rival.name} is moving`,
+    opening: `Intelligence: ${rival.name} is expanding in ${rival.industry}. Their cash position is ${formatCompactMoney(rival.cash)} and market share sits at ${rival.marketSharePct.toFixed(1)}%.`,
+    day: state.clock.day,
+    hour: state.clock.hour,
+    expiresHour: state.clock.hour + 2,
+    priority: 'normal',
+    status: 'ringing',
+    options: [
+      {
+        id: 'counter_campaign',
+        label: 'Run a counter-campaign',
+        hint: 'Spend now to protect share.',
+        effectSummary: '−$2 500 · +7% revenue for 3 days',
+        effects: [{ cashDelta: -2500, revenueMul: 1.07, modifierLabel: 'Counter-campaign', note: 'Counter-campaign launched.' }],
+      },
+      {
+        id: 'monitor',
+        label: 'Keep monitoring',
+        hint: 'No cost, no gain.',
+        effectSummary: 'No change',
+        effects: [{ note: 'Monitoring only.' }],
+      },
+    ],
+  };
+}
+
+function buildCrisisCall(state: GameState): CorporateCall | null {
+  const p3 = ensurePhase3Light(state);
+  const crisis = p3.corporateEvents.find((e) => e.status === 'open' && (e.kind === 'financial_crisis' || e.kind === 'employee_strike' || e.kind === 'market_downturn'));
+  if (!crisis) return null;
+  return {
+    id: '',
+    kind: 'crisis',
+    fromId: crisis.id,
+    fromName: 'Operations Hotline',
+    fromRole: 'Crisis desk',
+    subject: crisis.title,
+    opening: `Urgent call: ${crisis.description.slice(0, 140)}`,
+    day: state.clock.day,
+    hour: state.clock.hour,
+    expiresHour: state.clock.hour + 1,
+    priority: 'urgent',
+    status: 'ringing',
+    options: [
+      {
+        id: 'authorize_spend',
+        label: 'Authorise emergency spend',
+        hint: 'Money fixes most of it, but not all.',
+        effectSummary: '−$4 000 · +4 company reputation',
+        effects: [{ cashDelta: -4000, reputationMetric: 'reliability', reputationDelta: 4, note: 'Emergency spend authorised.' }],
+      },
+      {
+        id: 'hold_firm',
+        label: 'Hold firm, no spend',
+        hint: 'Protects cash, costs trust.',
+        effectSummary: '−4 reliability · +$0',
+        effects: [{ reputationMetric: 'reliability', reputationDelta: -4, note: 'No emergency spend.' }],
+      },
+    ],
+  };
+}
+
+function buildSupplierCall(state: GameState): CorporateCall | null {
+  return {
+    id: '',
+    kind: 'supplier',
+    fromId: null,
+    fromName: 'Northwind Supplies',
+    fromRole: 'Vendor',
+    subject: 'Bulk equipment discount',
+    opening: 'Northwind Supplies is calling with a bulk desk-equipment discount — 20% off if you commit today.',
+    day: state.clock.day,
+    hour: state.clock.hour,
+    expiresHour: state.clock.hour + 2,
+    priority: 'low',
+    status: 'ringing',
+    options: [
+      {
+        id: 'accept_discount',
+        label: 'Accept the deal',
+        hint: 'Cash out now, efficiency later.',
+        effectSummary: '−$1 800 · +5% productivity for 4 days',
+        effects: [{ cashDelta: -1800, productivityMul: 1.05, modifierLabel: 'Bulk equipment upgrade', note: 'Bulk deal accepted.' }],
+      },
+      {
+        id: 'decline_discount',
+        label: 'Decline politely',
+        hint: 'No cost.',
+        effectSummary: 'No change',
+        effects: [{ note: 'Vendor declined.' }],
+      },
+    ],
+  };
+}
+
+/** Places an incoming call derived from the current state (never random). */
+export function requestCorporateCall(state: GameState, kind?: CallKind): CorporateCall | null {
+  const p3 = ensurePhase3Light(state);
+  const ringing = p3.calls.filter((c) => c.status === 'ringing');
+  if (ringing.length >= 2) return null;
+  const builders: Record<CallKind, (s: GameState) => CorporateCall | null> = {
+    investor: buildInvestorCall,
+    board: buildBoardCall,
+    executive: buildExecutiveCall,
+    competitor: buildCompetitorCall,
+    crisis: buildCrisisCall,
+    supplier: buildSupplierCall,
+  };
+  const order: CallKind[] = kind ? [kind] : ['crisis', 'investor', 'executive', 'board', 'competitor', 'supplier'];
+  for (const k of order) {
+    const draft = builders[k](state);
+    if (!draft) continue;
+    if (p3.calls.some((c) => c.status === 'ringing' && c.kind === draft.kind)) continue;
+    const call: CorporateCall = { ...draft, id: nextId(state, 'call') };
+    p3.calls.unshift(call);
+    if (p3.calls.length > 12) p3.calls.length = 12;
+    return call;
+  }
+  return null;
+}
+
+export function answerCall(state: GameState, callId: string): { ok: boolean; error?: string; call?: CorporateCall } {
+  const p3 = ensurePhase3Light(state);
+  const call = p3.calls.find((c) => c.id === callId);
+  if (!call) return { ok: false, error: 'Call not found.' };
+  if (call.status !== 'ringing') return { ok: false, error: `Call is ${call.status}.` };
+  if (state.clock.day > call.day || state.clock.hour > call.expiresHour) {
+    call.status = 'missed';
+    return { ok: false, error: 'The caller hung up.' };
+  }
+  call.status = 'answered';
+  call.answeredDay = state.clock.day;
+  return { ok: true, call };
+}
+
+export function declineCall(state: GameState, callId: string): { ok: boolean; error?: string; call?: CorporateCall } {
+  const p3 = ensurePhase3Light(state);
+  const call = p3.calls.find((c) => c.id === callId);
+  if (!call) return { ok: false, error: 'Call not found.' };
+  if (call.status === 'completed' || call.status === 'declined') return { ok: false, error: 'Call already finished.' };
+  call.status = 'declined';
+  call.outcome = 'Call declined.';
+  applyCallTouch(state, call, { trustDelta: call.kind === 'investor' ? -6 : -2, note: 'Declined call.' });
+  recordCallHistory(state, call);
+  return { ok: true, call };
+}
+
+function applyCallTouch(state: GameState, call: CorporateCall, effect: CallEffect) {
+  const p3 = ensurePhase3Light(state);
+  if (call.fromId && (call.kind === 'investor' || call.kind === 'board')) {
+    const inv = p3.investorPool.find((i) => i.id === call.fromId);
+    if (inv && effect.trustDelta) inv.trust = clamp(inv.trust + effect.trustDelta, 0, 100);
+    if (inv && effect.trustDelta) inv.confidence = clamp(inv.confidence + effect.trustDelta, 0, 100);
+    const nego = p3.negotiations.find((n) => n.investorId === call.fromId && n.status === 'open');
+    if (nego && effect.trustDelta) nego.patience = clamp(nego.patience + effect.trustDelta, 0, 100);
+  }
+  if (effect.trustDelta && (call.kind === 'executive' || call.kind === 'board')) {
+    adjustCeoRelation(state, call.fromId ?? call.id, effect.trustDelta);
+  }
+  if (effect.reputationDelta && effect.reputationMetric) {
+    adjustReputation(state, effect.reputationMetric, effect.reputationDelta, `Call: ${call.subject}`);
+  }
+  if (effect.cashDelta) {
+    const delta = Math.round(effect.cashDelta);
+    const before = state.cash;
+    state.cash = Math.max(0, state.cash + delta);
+    const actual = state.cash - before;
+    if (actual !== 0) {
+      addLedger(
+        state,
+        nextId(state, 'tx_call'),
+        actual > 0 ? 'income' : 'expense',
+        'Phone Call',
+        `${call.fromName} — ${call.subject}`,
+        Math.abs(actual)
+      );
+    }
+  }
+  if (effect.happinessDelta) {
+    for (const emp of state.employees) emp.happiness = clamp(emp.happiness + effect.happinessDelta, 0, 100);
+  }
+  if (effect.productivityMul || effect.revenueMul) {
+    addModifier(state, effect.modifierLabel ?? `Call: ${call.subject}`, effect.productivityMul ?? 1, effect.revenueMul ?? 1, 3);
+  }
+}
+
+function recordCallHistory(state: GameState, call: CorporateCall) {
+  const p3 = ensurePhase3Light(state);
+  p3.callHistory.unshift({
+    id: nextId(state, 'call_log'),
+    day: state.clock.day,
+    fromName: call.fromName,
+    kind: call.kind,
+    status: call.status,
+    outcome: call.outcome ?? '',
+  });
+  if (p3.callHistory.length > 25) p3.callHistory.length = 25;
+}
+
+export function resolveCall(
+  state: GameState,
+  callId: string,
+  optionId: string
+): { ok: boolean; error?: string; call?: CorporateCall; outcome?: string } {
+  const p3 = ensurePhase3Light(state);
+  const call = p3.calls.find((c) => c.id === callId);
+  if (!call) return { ok: false, error: 'Call not found.' };
+  if (call.status !== 'answered') return { ok: false, error: 'Answer the call first.' };
+  if (call.chosenOptionId) return { ok: false, error: 'This call is already resolved.' };
+  const option = call.options.find((o) => o.id === optionId);
+  if (!option) return { ok: false, error: 'Unknown call option.' };
+  call.chosenOptionId = option.id;
+  call.status = 'completed';
+  for (const effect of option.effects) applyCallTouch(state, call, effect);
+  const decision = option.effects.find((e) => e.decision)?.decision;
+  if (decision) logCeoDecision(state, 'Phone decision', option.label, `${call.fromName} — ${call.subject}`, 'operations');
+  call.outcome = option.effects.map((e) => e.note).filter(Boolean).join(' ') || option.label;
+  recordCallHistory(state, call);
+  pushMessage(state, {
+    senderName: call.fromName,
+    senderRole: call.fromRole,
+    category: call.kind === 'investor' ? 'investor' : call.kind === 'crisis' ? 'crisis' : call.kind === 'board' ? 'board' : call.kind === 'executive' ? 'executive' : 'competitor',
+    subject: `Call logged: ${call.subject}`,
+    body: `You chose "${option.label}". ${call.outcome}`,
+  });
+  return { ok: true, call, outcome: call.outcome };
+}
+
+export function rolloverCalls(state: GameState) {
+  const p3 = ensurePhase3Light(state);
+  for (const call of p3.calls) {
+    if (call.status === 'ringing' && (state.clock.day > call.day || state.clock.hour > call.expiresHour)) {
+      call.status = 'missed';
+      call.outcome = 'Missed call.';
+      applyCallTouch(state, call, { trustDelta: call.kind === 'investor' ? -4 : -1, note: 'Missed call.' });
+      recordCallHistory(state, call);
+    }
+  }
+  // One contextual call per day, at most two ringing.
+  if (p3.calls.filter((c) => c.status === 'ringing').length < 2) requestCorporateCall(state);
+}
+
+// ============================================================================
+// 24. Corporate tax — configurable rate, schedule, filings, penalties
+// ============================================================================
+
+export function setTaxConfig(state: GameState, patch: Partial<TaxConfig>): { ok: boolean; error?: string; config?: TaxConfig } {
+  const p3 = ensurePhase3Light(state);
+  const next: TaxConfig = { ...p3.taxConfig, ...patch };
+  if (!Number.isFinite(next.ratePct) || next.ratePct < 0 || next.ratePct > 40) {
+    return { ok: false, error: 'Tax rate must be between 0% and 40%.' };
+  }
+  if (next.schedule !== 'monthly' && next.schedule !== 'quarterly') return { ok: false, error: 'Unknown filing schedule.' };
+  if (!Number.isFinite(next.dueDays) || next.dueDays < 0 || next.dueDays > 30) {
+    return { ok: false, error: 'Due date must be 0–30 days after the period close.' };
+  }
+  if (!Number.isFinite(next.penaltyRatePct) || next.penaltyRatePct < 0 || next.penaltyRatePct > 5) {
+    return { ok: false, error: 'Penalty rate must be 0–5% per day.' };
+  }
+  if (!Number.isFinite(next.reserveWarnPct) || next.reserveWarnPct < 0 || next.reserveWarnPct > 200) {
+    return { ok: false, error: 'Reserve warning must be 0–200%.' };
+  }
+  p3.taxConfig = { ...next, ratePct: Math.round(next.ratePct * 10) / 10 };
+  return { ok: true, config: p3.taxConfig };
+}
+
+function taxableProfitBetween(state: GameState, fromDay: number, toDay: number): number {
+  return (state.financialHistory ?? [])
+    .filter((h) => h.day > fromDay && h.day <= toDay)
+    .reduce((sum, h) => sum + Math.max(0, h.profit), 0);
+}
+
+/** Creates a filing for the closed period (no money moves yet). */
+export function createTaxFiling(state: GameState, periodDays?: number): { ok: boolean; error?: string; filing?: TaxFiling } {
+  const p3 = ensurePhase3Light(state);
+  const days = periodDays ?? TAX_SCHEDULE_INFO[p3.taxConfig.schedule].periodDays;
+  const endDay = state.clock.day;
+  const startDay = endDay - days;
+  if (p3.taxFilings.some((f) => f.periodEndDay === endDay)) {
+    return { ok: false, error: 'A tax filing already exists for this period.' };
+  }
+  const profit = taxableProfitBetween(state, startDay, endDay);
+  const ratePct = p3.taxConfig.ratePct;
+  const amount = roundMoney(profit * (ratePct / 100));
+  const filing: TaxFiling = {
+    id: nextId(state, 'tax'),
+    periodStartDay: startDay,
+    periodEndDay: endDay,
+    taxableProfit: profit,
+    ratePct,
+    amount,
+    dueDay: endDay + p3.taxConfig.dueDays,
+    paidAmount: 0,
+    penalty: 0,
+    status: profit <= 0 || amount <= 0 ? 'paid' : 'pending',
+    note: profit <= 0 ? 'Loss-making period — no tax due.' : `Filed at ${ratePct}% on ${formatMoney(profit)} taxable profit.`,
+  };
+  p3.taxFilings.unshift(filing);
+  if (p3.taxFilings.length > 24) p3.taxFilings.length = 24;
+  if (filing.status === 'paid') {
+    pushMessage(state, {
+      senderName: 'Tax Desk',
+      senderRole: 'Finance',
+      category: 'finance',
+      subject: 'No tax due this period',
+      body: `${days}-day filing closed with ${formatMoney(profit)} taxable profit — nothing to pay.`,
+    });
+  } else {
+    pushMessage(state, {
+      senderName: 'Tax Desk',
+      senderRole: 'Finance',
+      category: 'finance',
+      subject: `Tax filing due: ${formatMoney(amount)}`,
+      body: `A ${ratePct}% corporate filing of ${formatMoney(amount)} on ${formatMoney(profit)} taxable profit is due on day ${filing.dueDay}.`,
+    });
+  }
+  return { ok: true, filing };
+}
+
+export function payTaxFiling(state: GameState, filingId: string): { ok: boolean; error?: string; paid?: number; penalty?: number; filing?: TaxFiling } {
+  const p3 = ensurePhase3Light(state);
+  const filing = p3.taxFilings.find((f) => f.id === filingId);
+  if (!filing) return { ok: false, error: 'Filing not found.' };
+  if (filing.status === 'paid') return { ok: false, error: 'This filing is already settled.' };
+  const due = filing.amount + filing.penalty - filing.paidAmount;
+  if (due <= 0) {
+    filing.status = 'paid';
+    return { ok: true, paid: 0, penalty: filing.penalty, filing };
+  }
+  const available = Math.max(0, Math.floor(state.cash));
+  if (available <= 0) return { ok: false, error: 'No cash available to settle this filing.' };
+  const pay = Math.min(available, due);
+  state.cash -= pay;
+  state.totalExpenses += pay;
+  filing.paidAmount += pay;
+  filing.paidDay = state.clock.day;
+  p3.taxPaidTotal += pay;
+  const late = state.clock.day > filing.dueDay;
+  filing.status = due - pay <= 0 ? (late ? 'late' : 'paid') : late ? 'late' : 'pending';
+  if (filing.penalty > 0) {
+    addLedger(state, nextId(state, 'tx_tax_pen'), 'expense', 'Tax Penalty', `Late filing ${filing.id}`, Math.min(pay, filing.penalty));
+  }
+  addLedger(state, nextId(state, 'tx_tax'), 'expense', 'Corporate Tax', `Filing ${filing.id} (${filing.ratePct}% of ${formatMoney(filing.taxableProfit)})`, Math.max(0, pay - Math.min(pay, filing.penalty)));
+  return { ok: true, paid: pay, penalty: filing.penalty, filing };
+}
+
+export function accrueTaxPenalties(state: GameState) {
+  const p3 = ensurePhase3Light(state);
+  for (const filing of p3.taxFilings) {
+    if (filing.status === 'paid' || filing.status === 'written_off') continue;
+    if (filing.paidAmount >= filing.amount + filing.penalty) continue;
+    if (state.clock.day <= filing.dueDay) continue;
+    const base = filing.amount - filing.paidAmount + filing.penalty;
+    const rate = p3.taxConfig.penaltyRatePct / 100;
+    const penalty = roundMoney(Math.max(0, base) * rate);
+    if (penalty > 0) {
+      filing.penalty += penalty;
+      filing.status = 'late';
+      if (filing.penalty > filing.amount * 0.5) {
+        pushMessage(state, {
+          senderName: 'Tax Desk',
+          senderRole: 'Finance',
+          category: 'finance',
+          subject: 'Tax penalties are piling up',
+          body: `Filing ${filing.id} is ${formatMoney(filing.amount + filing.penalty)} overdue with ${formatMoney(filing.penalty)} in penalties. Settle it from the Funding tab.`,
+        });
+      }
+    }
+  }
+}
+
+export function getTaxReport(state: GameState): TaxReport {
+  const p3 = ensurePhase3Light(state);
+  const outstanding = p3.taxFilings
+    .filter((f) => f.status === 'pending' || f.status === 'late')
+    .reduce((sum, f) => sum + Math.max(0, f.amount + f.penalty - f.paidAmount), 0);
+  const paidTotal = p3.taxFilings.reduce((sum, f) => sum + f.paidAmount, 0);
+  const penaltiesTotal = p3.taxFilings.reduce((sum, f) => sum + f.penalty, 0);
+  const nextDue = p3.taxFilings.filter((f) => f.status === 'pending' || f.status === 'late').sort((a, b) => a.dueDay - b.dueDay)[0];
+  const upcoming = nextDue ? Math.max(0, nextDue.amount + nextDue.penalty - nextDue.paidAmount) : 0;
+  const cash = Math.max(0, Math.round(state.cash));
+  const reserveRatio = upcoming > 0 ? cash / upcoming : 1;
+  const threshold = 1 + p3.taxConfig.reserveWarnPct / 100;
+  const warning =
+    upcoming > 0 && reserveRatio < threshold
+      ? `Cash covers only ${Math.round(reserveRatio * 100)}% of the ${formatMoney(upcoming)} tax due — hold a reserve.`
+      : null;
+  return { filings: p3.taxFilings, outstanding, paidTotal, penaltiesTotal, upcoming, cash, reserveRatio, warning };
+}
+
+/** Backwards-compatible "file & pay now" used by the day rollover and earlier tests. */
+
+export function rolloverTax(state: GameState) {
+  const p3 = ensurePhase3Light(state);
+  accrueTaxPenalties(state);
+  if (p3.taxConfig.autoPay) {
+    for (const filing of p3.taxFilings) {
+      if ((filing.status === 'pending' || filing.status === 'late') && state.clock.day >= filing.dueDay) {
+        const due = filing.amount + filing.penalty - filing.paidAmount;
+        if (due > 0 && state.cash >= due) payTaxFiling(state, filing.id);
+      }
+    }
+  }
+  const periodDays = TAX_SCHEDULE_INFO[p3.taxConfig.schedule].periodDays;
+  if (state.clock.day > 0 && state.clock.day % periodDays === 0) {
+    createTaxFiling(state, periodDays);
+  }
 }

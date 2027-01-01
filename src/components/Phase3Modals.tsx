@@ -31,45 +31,19 @@ import { formatCompactMoney, formatMoney } from '../game/core';
 import type { ExecutiveRole, FundingStage, MeetingKind } from '../game/phase3Types';
 import type { GameState, ModalId } from '../game/types';
 import { ClayModal } from './ClayModal';
+import { NegotiationPanel } from './Phase3Negotiation';
+import { BrandPanel, CommsPanel, TaxPanel } from './Phase3BrandCommsTax';
+import type { Phase3Actions } from '../game/phase3Actions';
 
-export interface Phase3Actions {
-  onClose: () => void;
-  onOpenModal: (id: ModalId) => void;
-  onAdvanceCeoSkill: (skill: 'strategy' | 'finance' | 'people' | 'operations' | 'innovation') => void;
-  onOpenInvestorConversation: (investorId: string, topic?: 'performance' | 'expansion' | 'funding' | 'concern' | 'withdrawal' | 'dividend') => void;
-  onRespondConversation: (conversationId: string, optionId: string) => void;
-  onAcceptFunding: (investorId: string) => void;
-  onVoteResolution: (resolutionId: string) => void;
-  onScheduleBoardMeeting: (kind: 'quarterly' | 'annual' | 'emergency') => void;
-  onPrepareBoardAgenda: () => void;
-  onAppointBoardMember: (seedIndex: number) => void;
-  onAppointExecutive: (role: ExecutiveRole, employeeId: string) => void;
-  onDismissExecutive: (execId: string) => void;
-  onRaiseExecutiveSalary: (execId: string) => void;
-  onMakeAcquisitionOffer: (dealId: string, amount: number) => void;
-  onRunDueDiligence: (dealId: string) => void;
-  onRequestAcquisitionApproval: (dealId: string) => void;
-  onCloseAcquisition: (dealId: string) => void;
-  onRejectDeal: (dealId: string) => void;
-  onSwitchCompany: (companyId: string) => void;
-  onToggleSharedService: (companyId: string, service: 'finance' | 'hr' | 'it' | 'marketing' | 'executive') => void;
-  onOpenBranch: (tier: 'local' | 'regional' | 'national' | 'international') => void;
-  onAssignBranchManager: (branchId: string, employeeId: string | null) => void;
-  onCloseBranch: (branchId: string) => void;
-  onResolveCorporateEvent: (eventId: string, optionId: string) => void;
-  onSignPartnership: (index: number) => void;
-  onTerminatePartnership: (id: string) => void;
-  onScheduleMeeting: (kind: MeetingKind) => void;
-  onCancelMeeting: (id: string) => void;
-  onSetDividendPolicy: (pct: number) => void;
-  onPayDividends: () => void;
-  onSetBrandIdentity: (patch: { tagline?: string; primaryColor?: string; logoMark?: string }) => void;
-}
+export type { Phase3Actions };
+
 
 interface Props {
   state: GameState;
   activeModal: ModalId;
   actions: Phase3Actions;
+  /** Optional deep link into a hub tab (also used by the render tests). */
+  initialTab?: string;
 }
 
 const TABS = [
@@ -86,6 +60,7 @@ const TABS = [
   { id: 'events', label: 'Events', icon: AlertTriangle },
   { id: 'partnerships', label: 'Partners', icon: Handshake },
   { id: 'meetings', label: 'Meetings', icon: MessageSquare },
+  { id: 'comms', label: 'Comms', icon: MessageSquare },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
@@ -107,8 +82,10 @@ function Bar({ pct, tone = 'from-[#38bdf8] to-[#2563eb]' }: { pct: number; tone?
   );
 }
 
-export function Phase3Modals({ state, activeModal, actions }: Props) {
-  const [tab, setTab] = useState<TabId>('investors');
+export function Phase3Modals({ state, activeModal, actions, initialTab }: Props) {
+  const [tab, setTab] = useState<TabId>(() =>
+    TABS.some((t) => t.id === initialTab) ? (initialTab as TabId) : 'investors'
+  );
   const [offerDrafts, setOfferDrafts] = useState<Record<string, string>>({});
   const [execRole, setExecRole] = useState<ExecutiveRole>('COO');
   const [execEmployee, setExecEmployee] = useState<string>('');
@@ -272,6 +249,7 @@ export function Phase3Modals({ state, activeModal, actions }: Props) {
         {/* ---------------- INVESTORS ---------------- */}
         {tab === 'investors' && (
           <div className="space-y-2">
+            <NegotiationPanel state={state} actions={actions} />
             {p3.conversations.filter((c) => c.status === 'open').map((convo) => {
               const inv = p3.investorPool.find((i) => i.id === convo.investorId);
               return (
@@ -341,6 +319,9 @@ export function Phase3Modals({ state, activeModal, actions }: Props) {
                       <button type="button" onClick={() => actions.onOpenInvestorConversation(inv.id)} className="clay-btn-blue flex-1 cursor-pointer rounded-lg py-1 text-[10px] font-extrabold">
                         Message
                       </button>
+                      <button type="button" onClick={() => actions.onStartNegotiation(inv.id)} className="clay-btn-purple flex-1 cursor-pointer rounded-lg py-1 text-[10px] font-extrabold">
+                        Negotiate
+                      </button>
                       <button type="button" onClick={() => actions.onAcceptFunding(inv.id)} className="clay-btn-green flex-1 cursor-pointer rounded-lg py-1 text-[10px] font-extrabold">
                         Take funding
                       </button>
@@ -381,15 +362,8 @@ export function Phase3Modals({ state, activeModal, actions }: Props) {
                 </ul>
               )}
             </div>
-            <div className="clay-card rounded-2xl p-3">
-              <div className="flex items-center justify-between">
-                <div className="font-display text-sm font-extrabold text-[#1e3a8a]">Corporate Tax</div>
-                <span className="text-[11px] font-extrabold text-[#dc2626]">{formatMoney(p3.taxPaidTotal ?? 0)} paid</span>
-              </div>
-              <p className="mt-1 text-[11px] font-bold text-slate-500">
-                22% of the trailing 30-day profit is settled to the ledger automatically at each 30-day close.
-              </p>
-            </div>
+            <TaxPanel state={state} actions={actions} />
+
             <div className="clay-card rounded-2xl p-3">
               <div className="flex items-center justify-between">
                 <div className="font-display text-sm font-extrabold text-[#1e3a8a]">Dividend Policy</div>
@@ -724,8 +698,11 @@ export function Phase3Modals({ state, activeModal, actions }: Props) {
         )}
 
         {/* ---------------- REPUTATION ---------------- */}
+        {tab === 'comms' && <CommsPanel state={state} actions={actions} />}
+
         {tab === 'reputation' && (
           <div className="space-y-2">
+            <BrandPanel state={state} actions={actions} />
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {(['company', 'customerTrust', 'employeeSatisfaction', 'investorConfidence', 'marketCredibility', 'brandRecognition', 'reliability'] as const).map((key) => (
                 <div key={key} className="clay-card rounded-xl p-2">

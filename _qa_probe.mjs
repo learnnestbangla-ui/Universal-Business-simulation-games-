@@ -1,0 +1,17 @@
+import chromium from '@sparticuz/chromium';
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.launch({ args: [...chromium.args, '--no-sandbox', '--enable-unsafe-swiftshader'], executablePath: await chromium.executablePath(), headless: 'shell' });
+const page = await browser.newPage();
+await page.setViewport({ width: 1280, height: 800 });
+const errors = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
+page.on('pageerror', (e) => errors.push('PAGEERROR ' + String(e).slice(0, 300)));
+await page.goto('http://127.0.0.1:3000/', { waitUntil: 'networkidle2', timeout: 60000 });
+await new Promise(r => setTimeout(r, 3000));
+const webgl = await page.evaluate(() => { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); });
+const text = await page.evaluate(() => document.body.innerText.slice(0, 400));
+console.log('webgl', webgl);
+console.log('text', JSON.stringify(text));
+console.log('errors', errors.slice(0, 6));
+await page.screenshot({ path: '/tmp/probe.png' });
+await browser.close();

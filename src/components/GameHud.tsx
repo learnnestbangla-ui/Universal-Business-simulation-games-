@@ -40,6 +40,7 @@ import {
   StarIconSvg,
   TrophyIconSvg,
 } from './GameIcons';
+import { BrandLogo } from './BrandLogo';
 
 interface GameHudProps {
   state: GameState;
@@ -79,7 +80,9 @@ export function GameHud({
   const openInvestorThreads = (p3?.conversations ?? []).filter((c) => c.status === 'open').length;
   const pendingBoard = (p3?.resolutions ?? []).filter((r) => r.status === 'pending').length;
   const openCorporateEvents = (p3?.corporateEvents ?? []).filter((e) => e.status === 'open').length;
-  const empireAlerts = openInvestorThreads + pendingBoard + openCorporateEvents;
+  const ringingCalls = (p3?.calls ?? []).filter((c) => c.status === 'ringing').length;
+  const empireAlerts = openInvestorThreads + pendingBoard + openCorporateEvents + ringingCalls;
+  const brand = p3?.reputation.brandIdentity;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2 sm:p-3">
@@ -155,6 +158,17 @@ export function GameHud({
             </span>
           </button>
         </div>
+
+        {/* Company brand (Phase 03 brand identity) */}
+        {brand && (
+          <div className="pointer-events-auto hidden shrink-0 items-center gap-1.5 rounded-2xl border-[3px] border-white bg-white/95 px-2 py-1 shadow-[0_4px_0_#7c3aed] sm:flex">
+            <BrandLogo brand={brand} size={26} />
+            <div className="hidden max-w-[110px] leading-tight lg:block">
+              <div className="truncate font-display text-[11px] font-extrabold text-[#1e3a8a]">{brand.companyName}</div>
+              <div className="truncate text-[9px] font-bold text-slate-500">{brand.tagline || 'No tagline'}</div>
+            </div>
+          </div>
+        )}
 
         {/* Floor Switcher (real stacked floors) */}
         <div className="pointer-events-auto hidden shrink-0 items-center gap-1 rounded-2xl border-[3px] border-white bg-[#dbeafe]/95 p-1 shadow-[0_4px_0_#2563eb] sm:flex" role="tablist" aria-label="Office floor">
@@ -360,7 +374,7 @@ export function GameHud({
             <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white sm:h-7 sm:w-7"><Building2 className="h-4 w-4" /></span>
             <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Expand</span>
           </button>
-          <button type="button" onClick={() => onOpenModal('banking')} aria-label="Banking" className="clay-nav-btn relative hidden w-16 cursor-pointer flex-col items-center rounded-2xl px-1.5 py-2 text-[#1e3a8a] sm:flex sm:w-[76px]">
+          <button type="button" onClick={() => onOpenModal('banking')} aria-label="Banking" className="clay-nav-btn relative flex w-14 cursor-pointer flex-col items-center rounded-2xl px-1 py-1.5 text-[#1e3a8a] sm:w-[76px] sm:px-1.5 sm:py-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-b from-[#fde047] to-[#d97706] text-white"><Wallet className="h-4 w-4" /></span>
             <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">Bank</span>
             {(state.bank?.loans ?? []).some((l) => l.status === 'active') && <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full border-2 border-white bg-[#ef4444] px-1 text-[10px] font-extrabold text-white">!</span>}
@@ -381,7 +395,7 @@ export function GameHud({
             aria-label="CEO Office"
             className="clay-nav-btn relative hidden w-16 cursor-pointer flex-col items-center rounded-2xl px-1.5 py-2 text-[#1e3a8a] sm:flex sm:w-[76px]"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-b from-[#a78bfa] to-[#6d28d9] text-white">
+            <span className="flex h-6 w-6 items-center justify-center rounded-xl bg-gradient-to-b from-[#a78bfa] to-[#6d28d9] text-white sm:h-7 sm:w-7">
               <Star className="h-4 w-4" />
             </span>
             <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">CEO</span>

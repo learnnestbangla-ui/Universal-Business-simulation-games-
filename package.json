@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/simulation.test.ts src/game/phase2.test.ts src/game/phase2Final.test.ts src/game/phase3.test.ts src/components/phase3Render.test.tsx"
+    "test": "tsx --test src/game/simulation.test.ts src/game/phase2.test.ts src/game/phase2Final.test.ts src/game/phase3.test.ts src/game/phase3Finalization.test.ts src/components/phase3Render.test.tsx",
+    "qa:browser": "node scripts/phase3BrowserQa.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

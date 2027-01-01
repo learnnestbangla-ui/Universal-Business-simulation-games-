@@ -422,8 +422,205 @@ export interface ReputationState {
   marketCredibility: number;
   brandRecognition: number;
   reliability: number;
-  brandIdentity: { logoMark: string; primaryColor: string; secondaryColor: string; tagline: string };
+  brandIdentity: BrandIdentity;
   history: ReputationLogEntry[];
+}
+
+
+// ---------------- Brand identity (§14 completion) ----------------
+
+export type BrandLogoShape = 'hex' | 'circle' | 'shield' | 'diamond' | 'bolt' | 'star' | 'orbit';
+export type BrandLogoGlyph = 'none' | 'bolt' | 'star' | 'leaf' | 'orbit' | 'arrow' | 'crown' | 'spark';
+
+export interface BrandIdentity {
+  /** Free-text company name shown on the logo plate and in the HUD. */
+  companyName: string;
+  logoMark: string; // short mark/initials rendered inside the logo shape
+  shape: BrandLogoShape;
+  glyph: BrandLogoGlyph;
+  primaryColor: string; // #rrggbb
+  secondaryColor: string; // #rrggbb
+  accentColor: string; // #rrggbb
+  tagline: string;
+  presetId: string;
+  /** Optional uploaded logo (data URL). Validated: png/jpeg, <= 24 kB, <= 256x256 source. */
+  imageDataUrl: string | null;
+  updatedDay: number;
+}
+
+export interface BrandHistoryEntry {
+  id: string;
+  day: number;
+  change: string;
+}
+
+// ---------------- Investor negotiation (§5 completion) ----------------
+
+export type NegotiationStatus = 'open' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
+export type NegotiationSide = 'investor' | 'company';
+export type NegotiationMood = 'warm' | 'neutral' | 'cool' | 'hostile';
+export type VotingRightsLevel = 'none' | 'observer' | 'protective' | 'blocking';
+
+export interface InvestmentTerms {
+  cash: number;
+  equityPct: number;
+  preMoneyValuation: number;
+  boardSeats: number;
+  votingRights: VotingRightsLevel;
+  /** Share of dividends paid to this investor before common holders (0..40). */
+  dividendPreferencePct: number;
+  /** Liquidation preference in % of invested capital (100 = 1x). */
+  liquidationPreferencePct: number;
+  deadlineDay: number;
+}
+
+export type NegotiationRoundResponse = 'pending' | 'accepted' | 'rejected' | 'countered' | 'withdrawn';
+
+export interface NegotiationRound {
+  id: string;
+  roundNo: number;
+  day: number;
+  by: NegotiationSide;
+  terms: InvestmentTerms;
+  message: string;
+  response: NegotiationRoundResponse;
+}
+
+export interface NegotiationSession {
+  id: string;
+  investorId: string;
+  stage: FundingStage;
+  status: NegotiationStatus;
+  openedDay: number;
+  deadlineDay: number;
+  rounds: NegotiationRound[];
+  /** Latest standing offer on the table (from whoever moved last). */
+  standing: InvestmentTerms;
+  /** Last offer the company put forward (for comparison). */
+  companyOffer: InvestmentTerms | null;
+  /** 0..100 — drains when the company asks for too much. */
+  patience: number;
+  mood: NegotiationMood;
+  notes: string[];
+  agreementId?: string;
+  closedReason?: string;
+}
+
+export interface InvestmentAgreement {
+  id: string;
+  sessionId: string;
+  investorId: string;
+  investorName: string;
+  firmName: string;
+  stage: FundingStage;
+  day: number;
+  terms: InvestmentTerms;
+  cashRaised: number;
+  equityPct: number;
+  boardSeatAwarded: boolean;
+  votingRights: VotingRightsLevel;
+  dividendPreferencePct: number;
+  liquidationPreferencePct: number;
+}
+
+// ---------------- Corporate communication / calls (§18 completion) ----------------
+
+export type CallKind = 'investor' | 'board' | 'executive' | 'competitor' | 'crisis' | 'supplier';
+export type CallStatus = 'ringing' | 'answered' | 'declined' | 'missed' | 'completed';
+export type CallPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export interface CallEffect {
+  trustDelta?: number;
+  reputationDelta?: number;
+  reputationMetric?: 'company' | 'customerTrust' | 'employeeSatisfaction' | 'investorConfidence' | 'marketCredibility' | 'brandRecognition' | 'reliability';
+  cashDelta?: number;
+  happinessDelta?: number;
+  productivityMul?: number;
+  revenueMul?: number;
+  modifierLabel?: string;
+  decision?: string;
+  note?: string;
+}
+
+export interface CallOption {
+  id: string;
+  label: string;
+  hint: string;
+  effectSummary: string;
+  effects: CallEffect[];
+}
+
+export interface CorporateCall {
+  id: string;
+  kind: CallKind;
+  fromId: string | null;
+  fromName: string;
+  fromRole: string;
+  subject: string;
+  opening: string;
+  day: number;
+  hour: number;
+  /** In-game hour after which the caller gives up. */
+  expiresHour: number;
+  priority: CallPriority;
+  status: CallStatus;
+  options: CallOption[];
+  chosenOptionId?: string;
+  outcome?: string;
+  answeredDay?: number;
+}
+
+export interface CallHistoryEntry {
+  id: string;
+  day: number;
+  fromName: string;
+  kind: CallKind;
+  status: CallStatus;
+  outcome: string;
+}
+
+// ---------------- Corporate tax (§20 completion) ----------------
+
+export type TaxSchedule = 'monthly' | 'quarterly';
+export type TaxFilingStatus = 'pending' | 'paid' | 'late' | 'written_off';
+
+export interface TaxConfig {
+  ratePct: number; // 0..40
+  schedule: TaxSchedule;
+  /** Days after the period close before the filing is due. */
+  dueDays: number;
+  /** Penalty per day late, in % of the tax due. */
+  penaltyRatePct: number;
+  /** Warn when cash < upcoming tax * (1 + reserveWarnPct/100). */
+  reserveWarnPct: number;
+  /** Auto-pay filings when cash allows. */
+  autoPay: boolean;
+}
+
+export interface TaxFiling {
+  id: string;
+  periodStartDay: number;
+  periodEndDay: number;
+  taxableProfit: number;
+  ratePct: number;
+  amount: number;
+  dueDay: number;
+  paidDay?: number;
+  paidAmount: number;
+  penalty: number;
+  status: TaxFilingStatus;
+  note: string;
+}
+
+export interface TaxReport {
+  filings: TaxFiling[];
+  outstanding: number;
+  paidTotal: number;
+  penaltiesTotal: number;
+  upcoming: number;
+  cash: number;
+  reserveRatio: number;
+  warning: string | null;
 }
 
 // ---------------- Corporate events ----------------
@@ -612,6 +809,13 @@ export interface Phase3State {
   corporateEventHistory: CorporateEventHistoryEntry[];
   partnerships: Partnership[];
   meetings: CorporateMeeting[];
+  negotiations: NegotiationSession[];
+  agreements: InvestmentAgreement[];
+  calls: CorporateCall[];
+  callHistory: CallHistoryEntry[];
+  taxConfig: TaxConfig;
+  taxFilings: TaxFiling[];
+  brandHistory: BrandHistoryEntry[];
   politics: PoliticsState;
   modifiers: Phase3Modifier[];
   ticks: {

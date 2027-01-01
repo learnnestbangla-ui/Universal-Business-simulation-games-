@@ -253,3 +253,28 @@ save payload    → 175 kB JSON, parse 0.82 ms, restore + ensurePhase3 1.79 ms
 mature state    → 7 employees, 18 investors, 6 competitors, 9 industries, 3 board seats,
                   75 messages (cap), 150 ledger rows (cap)
 ```
+
+---
+
+## 6. Finalization pass (post-delivery hardening)
+
+Added on top of the original design:
+
+* **§21 brand identity** — `BrandIdentity` gained `companyName`, `shape`, `glyph`, `accentColor`,
+  `presetId`, `imageDataUrl`, `updatedDay`; `setBrandIdentity` validates every field,
+  `applyBrandPreset` applies one of six presets, `getBrandConsistency` scores completeness and
+  feeds the daily brand-recognition target, `validateLogoImagePayload` gates uploads.
+* **§22 negotiation** — `NegotiationSession`/`NegotiationRound`/`InvestmentTerms`/`InvestmentAgreement`
+  with a deterministic investor scoring function (`evaluateInvestorOffer`), patience/mood,
+  deadlines, board-seat and voting-rights bargaining, and rollback-safe agreement application.
+* **§23 calls** — `CorporateCall` with typed `CallEffect`s, six contextual builders, answer/decline/
+  resolve, missed-call handling, history.
+* **§24 tax filings** — `TaxConfig`/`TaxFiling`/`TaxReport`, period close → filing → due date →
+  penalties → auto-pay, plus the legacy `settleCorporateTax` file-and-pay API.
+* **Pipeline additions** in `rolloverPhase3`: `rolloverNegotiations` → `rolloverCalls` →
+  `rolloverTax` (after dividends), and governance weights in board voting.
+* **Action layer** — `src/game/phase3Actions.ts` now owns all 41 UI callbacks so the
+  button → state path is unit-testable; `Phase3Modals` only renders.
+* **Rendering/perf** — `detectRenderQuality`, 3-tier `applyGraphicsQuality` (shadows, DPR, shadow
+  map, animation stride), hidden-rig skipping, tab-suspension frame skipping, `getRenderStats()`.
+* **Persistence** — rotating backup slot (`ube_phase1_save_v1__backup`) with automatic recovery.

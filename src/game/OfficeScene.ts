@@ -64,6 +64,26 @@ function hasCeoSelection(sel: { type: 'employee' | 'workstation' | null; id: str
   return sel.type === 'employee' && sel.id === 'ceo';
 }
 
+export type RenderQuality = 'low' | 'balanced' | 'high';
+
+/**
+ * Picks a starting quality tier from what the device reports. Phones with little RAM/CPU
+ * land on 'low', which disables shadows, caps the pixel ratio at 1 and strides character
+ * animation. Nothing here is a substitute for real-device profiling — it is a safe default.
+ */
+export function detectRenderQuality(): RenderQuality {
+  try {
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const mem = nav.deviceMemory ?? 4;
+    const cores = nav.hardwareConcurrency ?? 4;
+    if (mem <= 2 || cores <= 2) return 'low';
+    if (mem <= 4 || cores <= 4) return 'balanced';
+    return 'high';
+  } catch {
+    return 'balanced';
+  }
+}
+
 function detectSoftwareGl(): boolean {
   try {
     const canvas = document.createElement('canvas');
@@ -99,6 +119,10 @@ export class OfficeSceneController {
   private wsRigs = new Map<string, WorkstationRig>();
   private empRigs = new Map<string, CharacterRig>();
   private ceoRig: CharacterRig | null = null;
+  private quality: RenderQuality = 'balanced';
+  private animFrame = 0;
+  private animStride = 2;
+  private hidden = false;
   private pickables: THREE.Object3D[] = [];
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
@@ -137,6 +161,7 @@ export class OfficeSceneController {
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
   private onBlurBound: () => void;
+  private onVisibilityBound: () => void;
 
   constructor(container: HTMLElement, callbacks: OfficeSceneCallbacks) {
     this.container = container;
@@ -246,6 +271,10 @@ export class OfficeSceneController {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
       this.keys.add(e.code);
     };
+    this.onVisibilityBound = () => {
+      this.hidden = document.visibilityState === 'hidden';
+      if (this.hidden) this.keys.clear();
+    };
     this.onKeyUpBound = (e) => this.keys.delete(e.code);
     this.onBlurBound = () => {
       this.keys.clear();
@@ -260,6 +289,7 @@ export class OfficeSceneController {
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('blur', this.onBlurBound);
+    document.addEventListener('visibilitychange', this.onVisibilityBound);
 
     this.resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -289,10 +319,43 @@ export class OfficeSceneController {
     this.targetZoom = 1.0;
   }
 
-  public applyGraphicsQuality(quality: 'low' | 'high') {
-    if (this.isSoftwareGl) return;
-    this.renderer.shadowMap.enabled = quality === 'high';
-    this.renderer.setPixelRatio(quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+  public applyGraphicsQuality(quality: RenderQuality) {
+    this.quality = quality === 'high' || quality === 'balanced' || quality === 'low' ? quality : 'balanced';
+    this.animStride = this.quality === 'high' ? 1 : this.quality === 'balanced' ? 2 : 3;
+    if (this.isSoftwareGl) {
+      this.renderer.setPixelRatio(1);
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.shadowMap.enabled = this.quality !== 'low';
+    this.renderer.setPixelRatio(this.quality === 'high' ? Math.min(dpr, 2) : this.quality === 'balanced' ? Math.min(dpr, 1.5) : 1);
+    if (this.sunLight?.shadow) {
+      const size = this.quality === 'high' ? 2048 : this.quality === 'balanced' ? 1024 : 512;
+      if (this.sunLight.shadow.mapSize.x !== size) {
+        this.sunLight.shadow.mapSize.set(size, size);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null as unknown as THREE.WebGLRenderTarget;
+      }
+    }
+    // Lower tier also trims the shadow-casting distance.
+    this.sunLight.shadow.camera.far = this.quality === 'high' ? 60 : this.quality === 'balanced' ? 46 : 36;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+  }
+
+  /** QA hook: live renderer counters (used by the browser performance procedure). */
+  public getRenderStats() {
+    const info = this.renderer.info;
+    return {
+      quality: this.quality,
+      drawCalls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      pixelRatio: this.renderer.getPixelRatio(),
+      shadowsEnabled: this.renderer.shadowMap.enabled,
+      characters: this.empRigs.size + (this.ceoRig ? 1 : 0),
+      animStride: this.animStride,
+    };
   }
 
   private updateCameraProjection() {
@@ -538,7 +601,10 @@ export class OfficeSceneController {
 
   private animateCharacters(state: GameState, nowSec: number) {
     const sel = this.cb.getSelection();
+    this.animFrame = (this.animFrame + 1) % 6;
+    let idx = 0;
     for (const emp of state.employees) {
+      idx += 1;
       const rig = this.empRigs.get(emp.id);
       if (!rig) continue;
 
@@ -550,6 +616,9 @@ export class OfficeSceneController {
         baseY = THREE.MathUtils.lerp(floorHeightFor(emp.elevatorFromFloorId), floorHeightFor(emp.elevatorToFloorId), emp.rideProgress ?? 0);
       }
       rig.root.visible = emp.state !== 'off_duty' && (empFloor === viewedFloor || inElevator);
+      // Perf: never spend animation work on hidden rigs, and stagger the rest by quality tier.
+      if (!rig.root.visible) continue;
+      if (this.animStride > 1 && (this.animFrame + idx) % this.animStride !== 0) continue;
       rig.root.position.set(emp.position2D.x, baseY, emp.position2D.z);
       rig.root.rotation.y = emp.facingRad;
       rig.selectRing.visible = sel.type === 'employee' && sel.id === emp.id;
@@ -844,6 +913,14 @@ export class OfficeSceneController {
       }
     }
 
+    if (this.hidden) {
+      // Tab is in the background: drop the frame entirely (the simulation itself is
+      // paused/throttled by App, and dt is clamped on resume so nothing teleports).
+      this.renderer.render(this.scene, this.camera);
+      this.frameId = requestAnimationFrame(this.tick);
+      return;
+    }
+
     const state = this.cb.getState();
     this.syncEntities(state);
     this.updateCameraTransform(dt);
@@ -875,6 +952,7 @@ export class OfficeSceneController {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('blur', this.onBlurBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityBound);
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
       this.container.removeChild(dom);

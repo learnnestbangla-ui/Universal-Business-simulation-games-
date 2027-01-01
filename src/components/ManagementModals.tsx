@@ -1392,7 +1392,10 @@ export function ManagementModals({
             </div>
             <button
               type="button"
-              onClick={() => actions.onUpdateSettings({ graphicsQuality: state.settings.graphicsQuality === 'high' ? 'low' : 'high' })}
+              onClick={() => {
+                const next = state.settings.graphicsQuality === 'high' ? 'balanced' : state.settings.graphicsQuality === 'balanced' ? 'low' : 'high';
+                actions.onUpdateSettings({ graphicsQuality: next });
+              }}
               className="clay-btn-blue cursor-pointer rounded-xl px-4 py-1.5 text-xs font-extrabold uppercase"
             >
               {state.settings.graphicsQuality}

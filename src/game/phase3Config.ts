@@ -5,6 +5,10 @@
 import type { CharacterAppearance } from './types';
 import type {
   BoardMember,
+  BrandLogoGlyph,
+  BrandLogoShape,
+  TaxSchedule,
+  VotingRightsLevel,
   CompetitorCompany,
   CorporateEventKind,
   CorporateEventOption,
@@ -726,6 +730,110 @@ export const SHARED_SERVICE_INFO = {
   it: { label: 'IT', dailyCost: 260, expenseReductionPct: 5, description: 'Shared infrastructure, security and support desk.' },
   marketing: { label: 'Marketing', dailyCost: 300, expenseReductionPct: 3, description: 'Group brand, demand generation and PR.' },
   executive: { label: 'Executive Management', dailyCost: 420, expenseReductionPct: 5, description: 'Group strategy, M&A and investor relations.' },
+};
+
+
+// ---------------------------------------------------------------------------
+// Brand identity (§14 completion)
+// ---------------------------------------------------------------------------
+
+export const BRAND_SHAPES: Array<{ id: BrandLogoShape; label: string }> = [
+  { id: 'hex', label: 'Hexagon' },
+  { id: 'circle', label: 'Circle' },
+  { id: 'shield', label: 'Shield' },
+  { id: 'diamond', label: 'Diamond' },
+  { id: 'bolt', label: 'Bolt' },
+  { id: 'star', label: 'Star' },
+  { id: 'orbit', label: 'Orbit' },
+];
+
+export const BRAND_GLYPHS: Array<{ id: BrandLogoGlyph; label: string }> = [
+  { id: 'none', label: 'No glyph' },
+  { id: 'bolt', label: 'Bolt' },
+  { id: 'star', label: 'Star' },
+  { id: 'leaf', label: 'Leaf' },
+  { id: 'orbit', label: 'Orbit' },
+  { id: 'arrow', label: 'Arrow' },
+  { id: 'crown', label: 'Crown' },
+  { id: 'spark', label: 'Spark' },
+];
+
+export const BRAND_COLOR_SWATCHES = [
+  '#2563eb', '#7c3aed', '#0ea5e9', '#059669', '#f59e0b',
+  '#ef4444', '#db2777', '#0f172a', '#475569', '#14b8a6',
+  '#facc15', '#22c55e', '#8b5cf6', '#e11d48', '#1e3a8a',
+];
+
+export const BRAND_PRESETS: Array<{
+  id: string;
+  label: string;
+  tagline: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  shape: BrandLogoShape;
+  glyph: BrandLogoGlyph;
+  logoMark: string;
+}> = [
+  { id: 'classic_blue', label: 'Classic Blue', tagline: 'Build. Manage. Grow.', primaryColor: '#2563eb', secondaryColor: '#1e3a8a', accentColor: '#facc15', shape: 'hex', glyph: 'bolt', logoMark: 'UB' },
+  { id: 'violet_vision', label: 'Violet Vision', tagline: 'Ideas into empires.', primaryColor: '#7c3aed', secondaryColor: '#4c1d95', accentColor: '#f472b6', shape: 'orbit', glyph: 'spark', logoMark: 'VV' },
+  { id: 'emerald_trust', label: 'Emerald Trust', tagline: 'Reliable by design.', primaryColor: '#059669', secondaryColor: '#064e3b', accentColor: '#a7f3d0', shape: 'shield', glyph: 'leaf', logoMark: 'ET' },
+  { id: 'amber_energy', label: 'Amber Energy', tagline: 'Momentum, delivered.', primaryColor: '#f59e0b', secondaryColor: '#b45309', accentColor: '#fde68a', shape: 'bolt', glyph: 'bolt', logoMark: 'AE' },
+  { id: 'midnight_minimal', label: 'Midnight Minimal', tagline: 'Quietly excellent.', primaryColor: '#0f172a', secondaryColor: '#334155', accentColor: '#38bdf8', shape: 'diamond', glyph: 'arrow', logoMark: 'MM' },
+  { id: 'crimson_bold', label: 'Crimson Bold', tagline: 'We move first.', primaryColor: '#e11d48', secondaryColor: '#881337', accentColor: '#fecdd3', shape: 'star', glyph: 'crown', logoMark: 'CB' },
+];
+
+export const BRAND_LIMITS = {
+  maxTaglineLength: 48,
+  maxCompanyNameLength: 32,
+  maxLogoMarkLength: 3,
+  /** Uploaded logo cap (base64 payload length, ~18 kB binary). */
+  maxImageDataUrlLength: 24_000,
+  allowedImageTypes: ['image/png', 'image/jpeg', 'image/webp'] as string[],
+  maxUploadBytes: 24_000,
+};
+
+// ---------------------------------------------------------------------------
+// Investor negotiation (§5 completion)
+// ---------------------------------------------------------------------------
+
+export const NEGOTIATION_LIMITS = {
+  maxEquityPct: 45,
+  minEquityPct: 0.5,
+  minCash: 1_000,
+  maxRounds: 9,
+  defaultDeadlineDays: 4,
+  minDeadlineDays: 2,
+  maxDeadlineDays: 10,
+  minBoardSeats: 0,
+  maxBoardSeats: 2,
+  maxDividendPreferencePct: 40,
+  minLiquidationPreferencePct: 100,
+  maxLiquidationPreferencePct: 250,
+};
+
+export const VOTING_RIGHTS_INFO: Record<
+  VotingRightsLevel,
+  { label: string; description: string; boardWeightBonus: number; investorPatienceCost: number }
+> = {
+  none: { label: 'No rights', description: 'Common shares only — no information or consent rights.', boardWeightBonus: 0, investorPatienceCost: 12 },
+  observer: { label: 'Observer', description: 'Board observer seat, no vote. Standard for early angels.', boardWeightBonus: 0.25, investorPatienceCost: 4 },
+  protective: { label: 'Protective', description: 'Veto over new debt, dilution and executive pay.', boardWeightBonus: 0.6, investorPatienceCost: 0 },
+  blocking: { label: 'Blocking', description: 'Can block capital raises, M&A and strategy changes.', boardWeightBonus: 1, investorPatienceCost: -4 },
+};
+
+export const TAX_SCHEDULE_INFO: Record<TaxSchedule, { label: string; periodDays: number; description: string }> = {
+  monthly: { label: 'Monthly', periodDays: 30, description: 'Filing every 30 in-game days — steady cash bumps.' },
+  quarterly: { label: 'Quarterly', periodDays: 90, description: 'Filing every 90 days — bigger single payment, easier to plan.' },
+};
+
+export const DEFAULT_TAX_CONFIG = {
+  ratePct: 22,
+  schedule: 'monthly' as TaxSchedule,
+  dueDays: 10,
+  penaltyRatePct: 0.5,
+  reserveWarnPct: 25,
+  autoPay: true,
 };
 
 export const CEO_SCHEDULE = [

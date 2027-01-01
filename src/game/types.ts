@@ -562,7 +562,7 @@ export interface GameSettings {
   musicEnabled: boolean;
   sfxVolume: number; // 0..1
   musicVolume: number; // 0..1
-  graphicsQuality: 'low' | 'high';
+  graphicsQuality: 'low' | 'balanced' | 'high';
   showBubbles: boolean;
 }
 

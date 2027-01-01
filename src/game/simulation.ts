@@ -3598,10 +3598,19 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
   }
 }
 
+export const SAVE_BACKUP_KEY = `${SAVE_STORAGE_KEY}__backup`;
+
 export function saveToLocalStorage(state: GameState): boolean {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return false;
-    window.localStorage.setItem(SAVE_STORAGE_KEY, serializeGameState(state));
+    const previous = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    const payload = serializeGameState(state);
+    // Rotate the previous save into a backup slot before overwriting it, so a corrupted
+    // payload can always fall back to the last known-good state.
+    if (previous && previous !== payload) {
+      window.localStorage.setItem(SAVE_BACKUP_KEY, previous);
+    }
+    window.localStorage.setItem(SAVE_STORAGE_KEY, payload);
     return true;
   } catch {
     return false;
@@ -3612,8 +3621,18 @@ export function loadFromLocalStorage(nowMs = Date.now()): GameState | null {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
     const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
-    const state = validateAndRestoreGameState(raw);
+    let state = validateAndRestoreGameState(raw);
+    let restoredFromBackup = false;
+    if (!state) {
+      // Primary save is missing or corrupt — fall back to the rotated backup.
+      state = validateAndRestoreGameState(window.localStorage.getItem(SAVE_BACKUP_KEY));
+      restoredFromBackup = Boolean(state);
+    }
     if (!state) return null;
+    if (restoredFromBackup) {
+      state.toastText = 'Save recovered from backup.';
+      state.toastTimer = 5;
+    }
     const rawElapsed = (nowMs - (state.lastSavedAtMs || nowMs)) / 1000;
     const elapsedSec = Number.isFinite(rawElapsed) ? Math.min(Math.max(0, rawElapsed), MAX_OFFLINE_SECONDS) : 0;
     const report = computeOfflineReport(state, elapsedSec);
