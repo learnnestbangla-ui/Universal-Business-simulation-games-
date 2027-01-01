@@ -573,7 +573,8 @@ test('F23 migration backfills the new slices on saves that predate them', () => 
   const state = rich();
   ensurePhase3(state);
   const raw = JSON.parse(serializeGameState(state));
-  // Simulate a Phase 03 save written before the finalization work.
+  // Simulate a Phase 03 save written before finalization and before Phase 04 checksums.
+  delete raw.saveIntegrity;
   delete raw.phase3.negotiations;
   delete raw.phase3.agreements;
   delete raw.phase3.calls;
@@ -603,6 +604,7 @@ test('F24 corrupted and partial saves are rejected or repaired, never crash', ()
   const state = rich();
   ensurePhase3(state);
   const raw = JSON.parse(serializeGameState(state));
+  delete raw.saveIntegrity; // This partial legacy fixture predates checksums.
   raw.phase3.shareholders = [];
   raw.phase3.board = [];
   raw.phase3.executives = undefined;

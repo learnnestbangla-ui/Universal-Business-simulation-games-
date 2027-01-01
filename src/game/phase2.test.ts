@@ -491,7 +491,7 @@ test('P02-28 offline: capped, clock-change safe, includes electricity/maintenanc
   assert.ok(report);
   assert.equal((report!.electricityExpenses ?? -1) >= 0, true);
   assert.equal((report!.maintenanceExpenses ?? -1) > 0, true);
-  assert.equal(report!.netProfit, Math.max(0, report!.grossRevenue + report!.branchIncome - report!.salaryExpenses - report!.rentExpenses - report!.operatingExpenses));
+  assert.equal(report!.netProfit, report!.grossRevenue + report!.branchIncome + (report!.corporateIncome ?? 0) - report!.salaryExpenses - report!.rentExpenses - report!.operatingExpenses - (report!.taxExpenses ?? 0));
   const eq = state.equipment![0]; const c0 = eq.condition;
   const cash0 = state.cash;
   assert.equal(applyOfflineReport(state, report!), true);
@@ -501,11 +501,12 @@ test('P02-28 offline: capped, clock-change safe, includes electricity/maintenanc
   assert.equal(state.cash, cash0 + report!.netProfit);
 });
 
-test('P02-29 save/load: v2 save migrates to v3 with Phase 02 defaults; custom dept survives round-trip', () => {
+test('P02-29 save/load: v2 save migrates to v4 with Phase 02 defaults; custom dept survives round-trip', () => {
   const state = rich(createInitialGameState());
   state.cash = 77777;
   const v2 = JSON.parse(serializeGameState(state));
   v2.version = 2;
+  delete v2.saveIntegrity; // Legacy fixtures predate save checksums.
   delete v2.rooms; delete v2.floors; delete v2.equipment; delete v2.bank; delete v2.infrastructure; delete v2.candidates; delete v2.managerRequests; delete v2.financialHistory; delete v2.holidays;
   const restored = validateAndRestoreGameState(JSON.stringify(v2));
   assert.ok(restored);

@@ -456,6 +456,15 @@ export function getIndustryDemandMultiplier(state: GameState, industryId: string
 // ---------------- Executive bonuses (real multipliers) ----------------
 
 export function getExecutivePerformance(state: GameState, role: ExecutiveRole): number {
+  // Phase 04 appointments are employee-level assignments. When one is explicitly
+  // made, use that employee as the shared performance source instead of maintaining
+  // a second, disconnected executive rating.
+  const assigned = state.employees.find((employee) => employee.executiveRole === role);
+  if (assigned) {
+    const performance = clamp(Math.round(assigned.skill * 0.7 + (assigned.workEthic ?? 60) * 0.3), 0, 100);
+    const loyalty = clamp(Math.round(55 + (assigned.happiness ?? 60) * 0.3), 0, 100);
+    return clamp(performance * (0.55 + (loyalty / 100) * 0.45), 0, 100);
+  }
   const exec = (state.phase3?.executives ?? []).find((e) => e.role === role);
   if (!exec) return 0;
   const loyaltyFactor = 0.55 + (exec.loyalty / 100) * 0.45;

@@ -6,7 +6,8 @@
  * (simulation.ts -> phase3.ts -> simulation.ts). simulation.ts re-exports these names so
  * every existing importer keeps working unchanged.
  */
-import type { GameMessage, GameState } from './types';
+import type { GameMessage, GameState, LedgerFinancialClass } from './types';
+import { appendLedger, nextEconomyId } from './economy';
 
 export function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -19,8 +20,7 @@ export function roundMoney(v: number): number {
 }
 
 export function nextId(state: GameState, prefix: string): string {
-  state.nextIdCounter += 1;
-  return `${prefix}_${state.nextIdCounter}`;
+  return nextEconomyId(state, prefix);
 }
 
 export function formatClockTime(hourFloat: number): string {
@@ -54,27 +54,11 @@ export function addLedger(
   type: 'income' | 'expense',
   category: string,
   description: string,
-  amount: number
+  amount: number,
+  financialClass?: LedgerFinancialClass,
+  entryDay?: number,
 ) {
-  const intAmount = Math.round(Math.max(0, amount));
-  if (intAmount <= 0) return;
-  if (state.processedTxIds.includes(txId)) return;
-  state.processedTxIds.push(txId);
-  if (state.processedTxIds.length > 250) {
-    state.processedTxIds.splice(0, state.processedTxIds.length - 250);
-  }
-  state.ledger.unshift({
-    id: txId,
-    day: state.clock.day,
-    timeLabel: formatClockTime(state.clock.hour),
-    type,
-    category,
-    description,
-    amount: intAmount,
-  });
-  if (state.ledger.length > 150) {
-    state.ledger.length = 150;
-  }
+  appendLedger(state, txId, type, category, description, amount, financialClass, entryDay);
 }
 
 export function pushMessage(state: GameState, msg: Omit<GameMessage, 'id' | 'day' | 'timeLabel' | 'read'>) {

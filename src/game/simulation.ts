@@ -23,6 +23,10 @@ import {
   OFFICE_POINTS,
   PROMOTE_COST,
   SAVE_STORAGE_KEY,
+  SAVE_BACKUP_KEY,
+  SAVE_LEGACY_BACKUP_KEY,
+  SAVE_RECOVERY_KEY,
+  SAVE_CORRUPTED_KEY,
   SAVE_VERSION,
   SIM_SECONDS_PER_HOUR,
   SPIN_DIAMOND_COST,
@@ -43,6 +47,15 @@ import {
   getOfficeUpgradeCost,
 } from './config';
 import { findPath } from './pathfinding';
+import { createSaveIntegrity, verifySaveIntegrity } from './saveCodec';
+import { creditCash, debitCash, inferFinancialClass } from './economy';
+import {
+  advanceCorporateMarket,
+  ensureCorporate,
+  getCorporateDailyProjection,
+  getCorporateMarketMultiplier,
+  settleCorporateDay,
+} from './corporate';
 import type {
   ActiveGameEvent,
   BankAccount,
@@ -63,7 +76,6 @@ import type {
   EmployeeBubble,
   EmployeeRequest,
   GameEventKind,
-  GameMessage,
   GameState,
   OfficeUpgrades,
   OfflineReport,
@@ -95,7 +107,13 @@ import {
   stepPhase3,
 } from './phase3';
 
-export { formatClockTime, formatMoney, formatCompactMoney, addLedger, pushMessage } from './core';
+let saveSequence = 0;
+function createSaveId(): string {
+  saveSequence += 1;
+  return `save_${Date.now().toString(36)}_${saveSequence.toString(36)}`;
+}
+
+export { formatClockTime, formatMoney, formatCompactMoney, addLedger, pushMessage, nextId } from './core';
 
 export function getActiveEventMultipliers(state: GameState): { revenueMul: number; productivityMul: number; outageActive: boolean } {
   let revenueMul = 1;
@@ -123,6 +141,11 @@ export function getActiveEventMultipliers(state: GameState): { revenueMul: numbe
     productivityMul: Number(clamp(productivityMul, 0.5, 2.2).toFixed(2)),
     outageActive,
   };
+}
+
+/** Combined market effect from the Phase 03 enterprise market and Phase 04 portfolio index. */
+export function getOperatingRevenueMultiplier(state: GameState): number {
+  return getPhase3RevenueMultiplier(state) * getCorporateMarketMultiplier(state);
 }
 
 export function getBranchDailyIncome(prop: CityProperty, marketMultiplier = 1): number {
@@ -157,6 +180,7 @@ export function createTaskForEmployee(state: GameState, emp: Employee): WorkTask
     completed: false,
     baseRevenue: tpl.baseRevenue,
     qualityMultiplier,
+    departmentId: emp.departmentId,
   };
 }
 
@@ -318,9 +342,28 @@ export function normalizeEmployeeProfile(emp: Employee, seed = 0) {
 let _phase2TickGuard = 0;
 export function ensurePhase2Light(state: GameState) {
   // Cheap guard called from AI every tick: full ensure only when a field is missing.
-  if (!state.rooms || !state.equipment || !state.bank || !state.infrastructure || !state.candidates) ensurePhase2(state);
+  if (!state.rooms || !state.equipment || !state.bank || !state.infrastructure || !state.candidates || !state.corporate || !state.tutorial || !state.dailyTotals) ensurePhase2(state);
   _phase2TickGuard++;
 }
+export function advanceTutorial(state: GameState, step: number): void {
+  if (!state.tutorial || !state.settings.tutorialEnabled) return;
+  const totalSteps = 4;
+  const next = Math.max(0, Math.min(totalSteps, Math.floor(step)));
+  state.tutorial.step = next;
+  state.tutorial.completed = next >= totalSteps;
+  state.tutorial.active = !state.tutorial.completed;
+  state.tutorial.dismissed = state.tutorial.completed;
+  if (next > 0 && !state.tutorial.completedSteps.includes(String(next - 1))) state.tutorial.completedSteps.push(String(next - 1));
+  state.tutorial.updatedAtDay = state.clock.day;
+}
+
+export function dismissTutorial(state: GameState): void {
+  if (!state.tutorial) return;
+  state.tutorial.active = false;
+  state.tutorial.dismissed = true;
+  state.tutorial.updatedAtDay = state.clock.day;
+}
+
 export function ensurePhase2(state: GameState): GameState {
   if (!state.rooms || state.rooms.length === 0) state.rooms = JSON.parse(JSON.stringify(INITIAL_ROOMS)) as OfficeRoom[];
   if (!state.floors || state.floors.length === 0) state.floors = JSON.parse(JSON.stringify(INITIAL_FLOORS)) as OfficeFloor[];
@@ -352,6 +395,11 @@ export function ensurePhase2(state: GameState): GameState {
   }
   if (!state.viewFloorId || !state.floors.some((f) => f.id === state.viewFloorId && f.unlocked)) state.viewFloorId = 'floor_1';
   state.employees.forEach((e, i) => normalizeEmployeeProfile(e, i));
+  ensureCorporate(state);
+  if (!state.tutorial) {
+    state.tutorial = { active: true, completed: false, step: 0, completedSteps: [], dismissed: false, updatedAtDay: state.clock.day };
+  }
+  if (!state.dailyTotals) state.dailyTotals = {};
   return state;
 }
 const CANDIDATE_NAMES = ['Aisha Rahman','Felix Grant','Nadia Islam','Marco Rossi','Priya Sharma','Jonas Weber','Lena Fischer','Omar Farouk','Grace Liu','Hassan Ali','Emma Novak','Diego Fuentes','Yuki Tanaka','Sara Lindqvist','Arif Chowdhury','Mia Thompson'];
@@ -445,7 +493,7 @@ export function calculateOfficeValuation(state: GameState): number {
   const staffValue = state.employees.reduce((acc, e) => acc + e.skill * 140 + e.level * 1200, 0);
   const branchBonus = state.cityProperties
     .filter((p) => p.owned && !p.isHeadquarters)
-    .reduce((acc, p) => acc + getBranchDailyIncome(p) * 3, 0);
+    .reduce((acc, p) => acc + getBranchDailyIncome(p, getOperatingRevenueMultiplier(state)) * 3, 0);
   return Math.max(
     10000,
     Math.round(assets + staffValue + branchBonus + state.totalRevenue * 0.55 + state.investorCapital * 0.25 - state.liabilities - (state.bank?.loans ?? []).reduce((a,l)=>a+(l.status==='active'?l.remaining:0),0))
@@ -477,7 +525,7 @@ export function calculateDailyNetProjection(state: GameState): {
   const deptOverhead = calculateDailyDepartmentBudgetCost(state);
   let branchIncome = 0;
   let branchExpense = 0;
-  const marketMul = getPhase3RevenueMultiplier(state);
+  const marketMul = getOperatingRevenueMultiplier(state);
   for (const p of state.cityProperties) {
     branchIncome += getBranchDailyIncome(p, marketMul);
     branchExpense += getBranchDailyExpense(p);
@@ -684,6 +732,7 @@ export function createInitialGameState(): GameState {
 
   const state: GameState = {
     version: SAVE_VERSION,
+    saveId: createSaveId(),
     playerName: 'CEO Alex',
     companyName: 'Universal Business Empire',
     level: 1,
@@ -742,7 +791,15 @@ export function createInitialGameState(): GameState {
       musicEnabled: false,
       sfxVolume: 0.7,
       musicVolume: 0.3,
-      graphicsQuality: 'high',
+      graphicsQuality: 'balanced',
+      masterVolume: 0.8,
+      masterMuted: false,
+      animationQuality: 'high',
+      uiScale: 1,
+      reduceMotion: false,
+      language: 'en',
+      tutorialEnabled: true,
+      confirmDestructive: true,
       showBubbles: true,
     },
     lastSavedAtMs: Date.now(),
@@ -766,6 +823,8 @@ export function createInitialGameState(): GameState {
     holidays: [...OFFICE_HOLIDAYS],
     customDepartmentCounter: 0,
     viewFloorId: 'floor_1',
+    tutorial: { active: true, completed: false, step: 0, completedSteps: [], dismissed: false, updatedAtDay: 1 },
+    dailyTotals: {},
   };
   seedInitialEquipment(state);
   state.candidates = seedCandidates(state);
@@ -929,6 +988,7 @@ function applyWalkingCollisionSeparation(employees: Employee[], dt: number) {
     for (let j = i + 1; j < employees.length; j++) {
       const b = employees[j];
       if (b.seated || b.state === 'off_duty' || b.state === 'going_home') continue;
+      if ((a.floorId ?? 'floor_1') !== (b.floorId ?? 'floor_1') || a.state === 'using_elevator' || b.state === 'using_elevator') continue;
       const dx = b.position2D.x - a.position2D.x;
       const dz = b.position2D.z - a.position2D.z;
       const d = Math.hypot(dx, dz);
@@ -1050,6 +1110,15 @@ function advanceContractsForTask(state: GameState, deptId: DepartmentId, events:
     }
     break; // one matching active contract advances per completed task
   }
+}
+
+function isProductiveWorkplace(state: GameState, emp: Employee, ws: Workstation | undefined, task: WorkTask): boolean {
+  if (!ws || !ws.unlocked || ws.condition <= 5) return false;
+  if (ws.occupantId !== emp.id) return false;
+  if ((ws.floorId ?? 'floor_1') !== (emp.floorId ?? 'floor_1')) return false;
+  if (task.departmentId) return task.departmentId === emp.departmentId;
+  const template = TASK_TEMPLATES.find((item) => item.type === task.type);
+  return template?.departmentId === emp.departmentId;
 }
 
 function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: SimulationEvents) {
@@ -1306,6 +1375,12 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       if (!emp.activeTask || emp.activeTask.completed) {
         emp.activeTask = createTaskForEmployee(state, emp);
       }
+      if (!isProductiveWorkplace(state, emp, ws, emp.activeTask)) {
+        emp.state = 'requesting_assistance';
+        emp.stateTimer = 1.5;
+        setBubble(emp, 'Workplace needs attention', 'complaint', 'alert', 3);
+        return;
+      }
 
       if (emp.needs.bladder >= 82) {
         setBubble(emp, 'Need restroom!', 'thought', 'restroom', 4);
@@ -1364,8 +1439,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
         const task = emp.activeTask;
         task.completed = true;
         const { revenueMul } = getActiveEventMultipliers(state);
-        const phase3RevenueMul = getPhase3RevenueMultiplier(state);
-        const revenue = Math.round(task.baseRevenue * task.qualityMultiplier * revenueMul * phase3RevenueMul);
+        const revenue = Math.round(task.baseRevenue * task.qualityMultiplier * revenueMul * getOperatingRevenueMultiplier(state));
         state.cash += revenue;
         state.totalRevenue += revenue;
         emp.totalRevenueGenerated += revenue;
@@ -1744,6 +1818,16 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
   state.clock.day += 1;
   state.dailyRewardClaimedToday = false;
   state.spinFreeAvailable = true;
+  const prevDay = state.clock.day - 1;
+  const addDayLedger = (
+    _state: GameState,
+    txId: string,
+    type: 'income' | 'expense',
+    category: string,
+    description: string,
+    amount: number,
+    financialClass?: 'operating' | 'financing' | 'transfer' | 'reward' | 'other',
+  ) => addLedger(_state, txId, type, category, description, amount, financialClass, prevDay);
 
   // 1. Check active contract deadlines
   for (const ctr of state.contracts) {
@@ -1755,7 +1839,7 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
         state.liabilities += ctr.penaltyCash - paid;
       }
       state.totalExpenses += ctr.penaltyCash;
-      addLedger(
+      addDayLedger(
         state,
         nextId(state, 'tx_pen'),
         'expense',
@@ -1789,7 +1873,7 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
   const deptOverhead = calculateDailyDepartmentBudgetCost(state);
   let branchIncome = 0;
   let branchExpense = 0;
-  const marketMul = getPhase3RevenueMultiplier(state);
+  const marketMul = getOperatingRevenueMultiplier(state);
   for (const p of state.cityProperties) {
     branchIncome += getBranchDailyIncome(p, marketMul);
     branchExpense += getBranchDailyExpense(p);
@@ -1798,7 +1882,7 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
   if (branchIncome > 0) {
     state.cash += branchIncome;
     state.totalRevenue += branchIncome;
-    addLedger(
+    addDayLedger(
       state,
       nextId(state, 'tx_brinc'),
       'income',
@@ -1819,7 +1903,7 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
     }
     state.totalExpenses += totalBills;
     if (payroll > 0) {
-      addLedger(
+      addDayLedger(
         state,
         nextId(state, 'tx_pay'),
         'expense',
@@ -1829,10 +1913,10 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
       );
     }
     if (rent > 0) {
-      addLedger(state, nextId(state, 'tx_rnt'), 'expense', 'Office Rent', `Day ${state.clock.day - 1} HQ lease`, rent);
+      addDayLedger(state, nextId(state, 'tx_rnt'), 'expense', 'Office Rent', `Day ${state.clock.day - 1} HQ lease`, rent);
     }
     if (deptOverhead > 0) {
-      addLedger(
+      addDayLedger(
         state,
         nextId(state, 'tx_dept'),
         'expense',
@@ -1842,7 +1926,7 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
       );
     }
     if (branchExpense > 0) {
-      addLedger(
+      addDayLedger(
         state,
         nextId(state, 'tx_brexp'),
         'expense',
@@ -1856,7 +1940,6 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
 
   // 2b. Phase 02 daily infrastructure, equipment, loans & financial snapshot
   ensurePhase2Light(state);
-  const prevDay = state.clock.day - 1;
   const projNow = calculateDailyNetProjection(state);
   const electricityBill = projNow.electricity;
   const equipmentMaintenance = projNow.maintenance;
@@ -1866,14 +1949,13 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
       if (loan.status !== 'active') continue;
       const interest = Math.round(loan.remaining * loan.dailyRate * getExecutiveFinanceMultiplier(state));
       loanInterestToday += interest;
+      // Interest is accrued into the loan balance, not also deducted from cash.
+      // This keeps debt, expense and cash flow from counting the same interest twice.
       loan.remaining += interest;
       state.bank.totalInterestPaid += interest;
       if (interest > 0) {
-        const pay = Math.min(state.cash, interest);
-        state.cash -= pay;
         state.totalExpenses += interest;
-        if (pay > 0) addLedger(state, nextId(state, 'tx_int'), 'expense', 'Loan Interest', `Daily interest on loan ${loan.id}`, pay);
-        if (interest > pay) state.liabilities += interest - pay;
+        addDayLedger(state, nextId(state, 'tx_int'), 'expense', 'Loan Interest', `Daily interest accrued on loan ${loan.id}`, interest);
       }
     }
   }
@@ -1887,8 +1969,8 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
       if (bills > paidBills) state.liabilities += bills - paidBills;
       state.totalExpenses += bills;
     }
-    if (electricityBill > 0) addLedger(state, nextId(state, 'tx_elec'), 'expense', 'Electricity', `Day ${prevDay} power bill (${state.infrastructure!.lastConsumptionKwh} kWh)`, electricityBill);
-    if (equipmentMaintenance > 0) addLedger(state, nextId(state, 'tx_mnt'), 'expense', 'Equipment Maintenance', `Day ${prevDay} equipment upkeep${isRoomUnlocked(state, 'storage') ? ' (storage discount)' : ''}`, equipmentMaintenance);
+    if (electricityBill > 0) addDayLedger(state, nextId(state, 'tx_elec'), 'expense', 'Electricity', `Day ${prevDay} power bill (${state.infrastructure!.lastConsumptionKwh} kWh)`, electricityBill);
+    if (equipmentMaintenance > 0) addDayLedger(state, nextId(state, 'tx_mnt'), 'expense', 'Equipment Maintenance', `Day ${prevDay} equipment upkeep${isRoomUnlocked(state, 'storage') ? ' (storage discount)' : ''}`, equipmentMaintenance);
   }
   // Equipment degradation from actual daily usage
   for (const eq of state.equipment ?? []) {
@@ -1907,16 +1989,40 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
     const occ = state.employees.find((e) => e.assignedWorkstationId === ws.id);
     if (occ) ws.condition = clamp(Math.round((ws.condition - 0.8) * 10) / 10, 0, 100);
   }
-  // Financial snapshot derived from ledger + today's computed bills
-  {
-    const revPrev = state.ledger.filter((l) => l.day === prevDay && l.type === 'income').reduce((a, l) => a + l.amount, 0);
-    const revenueSnap = revPrev + branchIncome;
-    const expensesSnap = payroll + rent + deptOverhead + branchExpense + electricityBill + equipmentMaintenance + loanInterestToday;
-    const snap: FinancialSnapshot = { day: prevDay, revenue: revenueSnap, expenses: expensesSnap, payroll, rent, electricity: electricityBill, maintenance: equipmentMaintenance, profit: revenueSnap - expensesSnap, cash: Math.round(state.cash) };
-    state.financialHistory = state.financialHistory ?? [];
-    if (!state.financialHistory.some((h) => h.day === prevDay)) state.financialHistory.push(snap);
-    if (state.financialHistory.length > 90) state.financialHistory.splice(0, state.financialHistory.length - 90);
-  }
+  // Corporate portfolio operations settle before tax, using the same ledger model.
+  settleCorporateDay(state);
+  const operatingClass = (entry: (typeof state.ledger)[number]) =>
+    (entry.financialClass ?? inferFinancialClass(entry.type, entry.category)) === 'operating';
+  const expenseClass = (entry: (typeof state.ledger)[number]) => {
+    const classification = entry.financialClass ?? inferFinancialClass(entry.type, entry.category);
+    return entry.type === 'expense' && classification !== 'financing' && classification !== 'transfer' && classification !== 'reward';
+  };
+  const ledgerRevenue = state.ledger.filter((entry) => entry.day === prevDay && entry.type === 'income' && operatingClass(entry)).reduce((sum, entry) => sum + entry.amount, 0);
+  const ledgerExpenses = state.ledger.filter((entry) => entry.day === prevDay && expenseClass(entry)).reduce((sum, entry) => sum + entry.amount, 0);
+  const dailyTotal = state.dailyTotals?.[String(prevDay)];
+  const revenueSnap = dailyTotal?.revenue ?? ledgerRevenue;
+  const manualExpenses = payroll + rent + deptOverhead + branchExpense + electricityBill + equipmentMaintenance + loanInterestToday;
+  const expensesBeforeTax = dailyTotal?.expenses ?? Math.max(manualExpenses, ledgerExpenses);
+  // Phase 03 owns the integrated tax cadence through configurable filings in
+  // rolloverPhase3. Do not also charge the Phase 04 daily tax helper here.
+  const tax = 0;
+  const expensesSnap = state.dailyTotals?.[String(prevDay)]?.expenses ?? expensesBeforeTax + tax;
+  const snap: FinancialSnapshot = {
+    day: prevDay,
+    revenue: revenueSnap,
+    expenses: expensesSnap,
+    payroll,
+    rent,
+    electricity: electricityBill,
+    maintenance: equipmentMaintenance,
+    profit: revenueSnap - expensesSnap,
+    cash: Math.round(state.cash),
+    tax,
+    branchIncome,
+  };
+  state.financialHistory = state.financialHistory ?? [];
+  if (!state.financialHistory.some((h) => h.day === prevDay)) state.financialHistory.push(snap);
+  if (state.financialHistory.length > 90) state.financialHistory.splice(0, state.financialHistory.length - 90);
   // Candidate expiry/refresh (weekly) + manager AI review
   if (state.candidates) {
     let changed = false;
@@ -1982,6 +2088,7 @@ function processDayRollover(state: GameState, events: SimulationEvents) {
     });
     events.notification = `Day ${state.clock.day}! Payroll ${formatMoney(payroll)}, Rent ${formatMoney(rent)}`;
   }
+  advanceCorporateMarket(state);
 }
 
 export function stepSimulation(state: GameState, rawDt: number): SimulationEvents {
@@ -2030,10 +2137,7 @@ export function stepSimulation(state: GameState, rawDt: number): SimulationEvent
 
   // Hourly operating maintenance
   if (Math.floor(state.clock.hour) !== Math.floor(prevHour) && state.clock.hour >= 8 && state.clock.hour < 19) {
-    if (state.cash >= MAINTENANCE_PER_HOUR) {
-      state.cash -= MAINTENANCE_PER_HOUR;
-      state.totalExpenses += MAINTENANCE_PER_HOUR;
-    }
+    debitCash(state, nextId(state, 'tx_hourly'), 'Hourly Maintenance', 'Office operating maintenance', MAINTENANCE_PER_HOUR, 'operating');
     // Check periodic dynamic business event every 5 in-game hours
     const currentTotalHour = state.clock.day * 24 + Math.floor(state.clock.hour);
     if (currentTotalHour - state.lastEventHour >= 5 && state.clock.hour >= 10 && state.clock.hour < 17) {
@@ -2410,9 +2514,21 @@ export function promoteEmployee(state: GameState, employeeId: string): { ok: boo
   return { ok: true };
 }
 
-export function reassignEmployeeDepartment(state: GameState, employeeId: string, departmentId: DepartmentId): { ok: boolean } {
+export function reassignEmployeeDepartment(state: GameState, employeeId: string, departmentId: DepartmentId): { ok: boolean; error?: string } {
   const emp = state.employees.find((e) => e.id === employeeId);
-  if (!emp) return { ok: false };
+  if (!emp || !state.departments[departmentId]) return { ok: false, error: 'Employee or department not found.' };
+  let ws = state.workstations.find((item) => item.id === emp.assignedWorkstationId);
+  if (!ws?.unlocked) {
+    ws = state.workstations.find((item) => item.unlocked && !item.isExecutive && !state.employees.some((other) => other.id !== emp.id && other.assignedWorkstationId === item.id && item.departmentId === departmentId))
+      ?? state.workstations.find((item) => item.unlocked && !item.isExecutive && !state.employees.some((other) => other.id !== emp.id && other.assignedWorkstationId === item.id));
+  }
+  if (!ws) return { ok: false, error: 'No unlocked workstation is available for this transfer.' };
+  if (ws.id !== emp.assignedWorkstationId) {
+    releaseChair(state, emp);
+    emp.assignedWorkstationId = ws.id;
+    emp.floorId = ws.floorId ?? 'floor_1';
+    if (emp.state !== 'off_duty' && emp.state !== 'going_home') startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
+  }
   emp.departmentId = departmentId;
   emp.activeTask = createTaskForEmployee(state, emp);
   emp.productivityCache = calculateEmployeeProductivity(state, emp);
@@ -2530,7 +2646,6 @@ export function respondToInvestor(
   state.cash += inv.offerCash;
   state.investorCapital += inv.offerCash;
   state.ownershipPct -= inv.equityPct;
-  state.totalRevenue += inv.offerCash;
   addLedger(
     state,
     nextId(state, 'tx_inv'),
@@ -2567,7 +2682,7 @@ export function purchaseCityProperty(state: GameState, propertyId: string): { ok
   updateMissionProgress(state, 'properties', ownedCount, true);
   updateAchievementProgress(state, 'properties', ownedCount, true);
   grantPlayerXp(state, 140);
-  state.toastText = `Acquired ${prop.name}! Generates ${formatMoney(getBranchDailyIncome(prop))}/day.`;
+  state.toastText = `Acquired ${prop.name}! Generates ${formatMoney(getBranchDailyIncome(prop, getOperatingRevenueMultiplier(state)))}/day.`;
   state.toastTimer = 5;
   return { ok: true };
 }
@@ -2623,7 +2738,7 @@ export function acceptContract(state: GameState, contractId: string): { ok: bool
   ctr.deadlineDay = state.clock.day + ctr.durationDays;
   ctr.tasksCompleted = 0;
   // Phase 03: contract economics move with the market + CEO/executive commercial performance.
-  const marketMultiplier = getPhase3RevenueMultiplier(state);
+  const marketMultiplier = getOperatingRevenueMultiplier(state);
   if (Math.abs(marketMultiplier - 1) > 0.01) {
     ctr.rewardCash = Math.max(100, Math.round(ctr.rewardCash * marketMultiplier));
   }
@@ -2675,8 +2790,7 @@ export function performLuckySpin(
 
   if (slice.kind === 'cash') {
     state.cash += slice.amount;
-    state.totalRevenue += slice.amount;
-    addLedger(state, nextId(state, 'tx_spn'), 'income', 'Lucky Spin', `Won ${slice.label}`, slice.amount);
+    addLedger(state, nextId(state, 'tx_spn'), 'income', 'Lucky Spin', `Won ${slice.label}`, slice.amount, 'reward');
   } else if (slice.kind === 'diamonds') {
     state.diamonds += slice.amount;
   } else if (slice.kind === 'energy') {
@@ -2700,8 +2814,7 @@ export function claimMissionReward(state: GameState, missionId: string): { ok: b
   m.claimed = true;
   state.cash += m.rewardCash;
   state.diamonds += m.rewardDiamonds;
-  state.totalRevenue += m.rewardCash;
-  addLedger(state, nextId(state, 'tx_mis'), 'income', 'Mission Reward', m.title, m.rewardCash);
+  addLedger(state, nextId(state, 'tx_mis'), 'income', 'Mission Reward', m.title, m.rewardCash, 'reward');
   grantPlayerXp(state, 50);
   return { ok: true };
 }
@@ -2886,8 +2999,8 @@ export function sellEquipment(state: GameState, equipmentId: string): { ok: bool
   const eq = state.equipment![idx];
   const value = Math.max(50, Math.round(eq.purchaseCost * 0.35 * (eq.condition / 100) * (1 + eq.upgradeLevel * 0.2)));
   state.equipment!.splice(idx, 1);
-  state.cash += value; state.totalRevenue += value;
-  addLedger(state, nextId(state, 'tx_eqsell'), 'income', 'Equipment Sale', `Sold ${eq.name}`, value);
+  state.cash += value;
+  addLedger(state, nextId(state, 'tx_eqsell'), 'income', 'Equipment Sale', `Sold ${eq.name}`, value, 'other');
   return { ok: true, value };
 }
 
@@ -3204,11 +3317,14 @@ export function getFinancialReport(state: GameState, period: 'daily' | 'weekly' 
   const days = period === 'daily' ? 1 : period === 'monthly' ? 30 : 7;
   const snaps = (state.financialHistory ?? []).slice(-days);
   const sum = (k: keyof FinancialSnapshot) => snaps.reduce((a, s) => a + (Number(s[k]) || 0), 0);
-  // Include today's ledger so far for daily view completeness
+  // Daily totals include only operating income and remain accurate when the visible ledger is capped.
   const today = state.clock.day;
-  const todayIncome = state.ledger.filter((l) => l.day === today && l.type === 'income').reduce((a, l) => a + l.amount, 0);
+  const todayTotals = state.dailyTotals?.[String(today)];
+  const todayIncome = todayTotals?.revenue ?? state.ledger
+    .filter((l) => l.day === today && l.type === 'income' && (l.financialClass ?? inferFinancialClass(l.type, l.category)) === 'operating')
+    .reduce((a, l) => a + l.amount, 0);
   const revenue = sum('revenue') + (period === 'daily' ? todayIncome : 0);
-  const expenses = sum('expenses');
+  const expenses = sum('expenses') + (period === 'daily' ? (todayTotals?.expenses ?? 0) : 0);
   return { period, days: snaps.length, revenue, expenses, payroll: sum('payroll'), rent: sum('rent'), electricity: sum('electricity'), maintenance: sum('maintenance'), profit: revenue - expenses, cash: Math.round(state.cash), snapshots: snaps };
 }
 
@@ -3216,9 +3332,15 @@ export function getProfitAndLoss(state: GameState, maxEntries = 500) {
   const incomeByCat: Record<string, number> = {}; const expenseByCat: Record<string, number> = {};
   let revenue = 0, expenses = 0;
   for (const l of state.ledger.slice(0, maxEntries)) {
-    if (l.category === 'Bank Loan' || l.category === 'Loan Repayment' || l.category === 'Banking') continue; // internal transfers, not P&L
-    if (l.type === 'income') { revenue += l.amount; incomeByCat[l.category] = (incomeByCat[l.category] ?? 0) + l.amount; }
-    else { expenses += l.amount; expenseByCat[l.category] = (expenseByCat[l.category] ?? 0) + l.amount; }
+    const classification = l.financialClass ?? inferFinancialClass(l.type, l.category);
+    if (classification === 'financing' || classification === 'transfer') continue;
+    if (l.type === 'income') {
+      if (classification !== 'operating') continue;
+      revenue += l.amount; incomeByCat[l.category] = (incomeByCat[l.category] ?? 0) + l.amount;
+    } else {
+      if (classification === 'reward') continue;
+      expenses += l.amount; expenseByCat[l.category] = (expenseByCat[l.category] ?? 0) + l.amount;
+    }
   }
   return { revenue, expenses, profit: revenue - expenses, incomeByCat, expenseByCat, entries: state.ledger.length };
 }
@@ -3345,130 +3467,395 @@ export function rejectContractOffer(state: GameState, contractId: string): { ok:
 
 // ---------- Deterministic Offline Simulation ----------
 
+const OFFLINE_RECEIPTS_KEY = 'ube_phase1_offline_receipts_v1';
+
+function isOfflineWorkDay(state: GameState, day: number, emp: Employee): boolean {
+  if ((state.holidays ?? []).includes(day)) return false;
+  const weekend = ((day - 1) % 7 + 7) % 7 >= 5;
+  return weekend ? Boolean(emp.weekendShift || emp.shiftPattern === 'weekend') : true;
+}
+
+function calculateOfflineWorkHours(state: GameState, emp: Employee, hours: number): number {
+  let remaining = hours;
+  let hour = ((state.clock.hour % 24) + 24) % 24;
+  let day = state.clock.day;
+  let workHours = 0;
+  // Quarter-hour integration is deterministic and cheap for the capped offline window.
+  while (remaining > 0.0001) {
+    const step = Math.min(0.25, remaining);
+    const midpoint = hour + step / 2;
+    const dayAtMidpoint = day + Math.floor(midpoint / 24);
+    const hourAtMidpoint = midpoint % 24;
+    const inShift = hourAtMidpoint >= emp.scheduleStartHour && hourAtMidpoint < emp.scheduleEndHour;
+    const onLeave = (emp.leaveUntilDay ?? 0) >= dayAtMidpoint;
+    if (inShift && !onLeave && isOfflineWorkDay(state, dayAtMidpoint, emp)) workHours += step;
+    remaining -= step;
+    hour += step;
+    if (hour >= 24) { hour -= 24; day += 1; }
+  }
+  return workHours;
+}
+
+function allocateOfflineContracts(state: GameState, tasksByDepartment: Record<string, number>) {
+  const remainingByDepartment = { ...tasksByDepartment };
+  const progress: Array<{ contractId: string; credit: number }> = [];
+  const completed: Array<{ contractId: string; title: string; clientName: string; rewardCash: number }> = [];
+  let payout = 0;
+  const active = state.contracts
+    .filter((contract) => contract.status === 'active')
+    .sort((a, b) => a.deadlineDay - b.deadlineDay || a.id.localeCompare(b.id));
+  for (const contract of active) {
+    const available = remainingByDepartment[contract.departmentId] ?? 0;
+    const needed = Math.max(0, contract.tasksRequired - contract.tasksCompleted);
+    const credit = Math.min(available, needed);
+    if (credit <= 0) continue;
+    progress.push({ contractId: contract.id, credit });
+    remainingByDepartment[contract.departmentId] = available - credit;
+    if (contract.tasksCompleted + credit >= contract.tasksRequired) {
+      completed.push({ contractId: contract.id, title: contract.title, clientName: contract.clientName, rewardCash: contract.rewardCash });
+      payout += contract.rewardCash;
+    }
+  }
+  return { progress, completed, payout };
+}
+
+type OfflineReceiptRecord = {
+  key: string;
+  saveId: string;
+  startMs: number;
+  endMs: number;
+};
+type OfflineReceipt = string | OfflineReceiptRecord;
+
+function readOfflineReceipts(): OfflineReceipt[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_RECEIPTS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is OfflineReceipt => {
+      if (typeof item === 'string') return true;
+      if (!item || typeof item !== 'object') return false;
+      const record = item as Partial<OfflineReceiptRecord>;
+      return typeof record.key === 'string' && typeof record.saveId === 'string' && Number.isFinite(record.startMs) && Number.isFinite(record.endMs);
+    });
+  } catch {
+    return [];
+  }
+}
+
+function hasOfflineReceipt(key: string): boolean {
+  return readOfflineReceipts().some((receipt) => typeof receipt === 'string' ? receipt === key : receipt.key === key);
+}
+
+function hasOverlappingOfflineReceipt(saveId: string, startMs: number, endMs: number): boolean {
+  return readOfflineReceipts().some((receipt) => {
+    if (typeof receipt === 'string' || receipt.saveId !== saveId) return false;
+    // Touching periods are allowed; only a real overlap is a duplicate claim.
+    return startMs < receipt.endMs && endMs > receipt.startMs;
+  });
+}
+
+function markOfflineReceipt(key: string, saveId: string, startMs?: number, endMs?: number) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const receipts = readOfflineReceipts().filter((receipt) => (typeof receipt === 'string' ? receipt : receipt.key) !== key);
+    if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
+      receipts.push({ key, saveId, startMs: startMs!, endMs: endMs! });
+    } else {
+      // Legacy exact-key receipt for reports created before period metadata existed.
+      receipts.push(key);
+    }
+    window.localStorage.setItem(OFFLINE_RECEIPTS_KEY, JSON.stringify(receipts.slice(-100)));
+  } catch {
+    // The in-state receipt still prevents duplicates for this session.
+  }
+}
+
 export function computeOfflineReport(state: GameState, elapsedSeconds: number): OfflineReport | null {
+  if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return null;
   const capped = Math.min(Math.max(0, Math.floor(elapsedSeconds)), MAX_OFFLINE_SECONDS);
   if (capped < 60) return null;
+  ensureCorporate(state);
 
+  // Keep the established game-time scale, but calculate actual shift overlap instead of
+  // awarding a minimum task to every employee regardless of schedule or workplace.
   const awayHoursReal = capped / 3600;
   const simulatedWorkHours = Math.max(0.25, Number((awayHoursReal * 1.2).toFixed(1)));
+  const marketMultiplier = getOperatingRevenueMultiplier(state);
+  const tasksByDepartment: Record<string, number> = {};
   let tasksCompleted = 0;
-  let grossRevenue = 0;
+  let taskRevenue = 0;
 
   for (const emp of state.employees) {
-    const prod = calculateEmployeeProductivity(state, emp) / 100;
-    const tasksPerWorkHour = 1.6 * prod;
-    const count = Math.max(1, Math.floor(tasksPerWorkHour * simulatedWorkHours));
-    const deptTpl = TASK_TEMPLATES.find((t) => t.departmentId === emp.departmentId) ?? TASK_TEMPLATES[0];
+    const ws = state.workstations.find((item) => item.id === emp.assignedWorkstationId);
+    if (!ws?.unlocked || ws.condition <= 5 || (ws.floorId ?? 'floor_1') !== (emp.floorId ?? 'floor_1')) continue;
+    const duplicates = state.employees.filter((other) => other.assignedWorkstationId === ws.id).length;
+    if (duplicates !== 1) continue;
+    const workHours = calculateOfflineWorkHours(state, emp, simulatedWorkHours);
+    if (workHours <= 0) continue;
+    const template = TASK_TEMPLATES.find((item) => item.departmentId === emp.departmentId) ?? {
+      type: 'ops_audit' as const,
+      title: 'Custom Department Work',
+      departmentId: emp.departmentId,
+      requiredSkill: 1,
+      durationSec: 12,
+      baseRevenue: 600,
+    };
+    const productivity = calculateEmployeeProductivity(state, emp) / 100;
+    const count = Math.floor(workHours * (SIM_SECONDS_PER_HOUR / template.durationSec) * productivity);
+    if (count <= 0) continue;
     tasksCompleted += count;
-    grossRevenue += Math.round(count * deptTpl.baseRevenue * 0.85);
+    tasksByDepartment[emp.departmentId] = (tasksByDepartment[emp.departmentId] ?? 0) + count;
+    taskRevenue += Math.round(count * template.baseRevenue * 0.85 * marketMultiplier);
   }
 
-  const daysFraction = simulatedWorkHours / 10;
+  const allocation = allocateOfflineContracts(state, tasksByDepartment);
+  const contractPayout = allocation.payout;
+  const grossRevenue = taskRevenue + contractPayout;
+  const daysFraction = simulatedWorkHours / 24;
   const proj = calculateDailyNetProjection(state);
+  const corporate = getCorporateDailyProjection(state);
   const branchIncome = Math.round(proj.branchIncome * daysFraction);
+  const corporateIncome = Math.round(corporate.income * daysFraction);
+  const corporateExpenses = Math.round(corporate.expenses * daysFraction);
   const salaryExpenses = Math.round(proj.payroll * daysFraction);
   const rentExpenses = Math.round(proj.rent * daysFraction);
   const electricityExpenses = Math.round(proj.electricity * daysFraction);
   const maintenanceExpenses = Math.round(proj.maintenance * daysFraction);
-  const loanInterest = Math.round(getOutstandingLoanTotal(state) * LOAN_DAILY_RATE * Math.max(1, Math.round(daysFraction)));
-  const holidayReduced = isHolidayDay(state) ? 0.25 : 1;
-  const adjGross = Math.round(grossRevenue * holidayReduced);
+  const loanInterestById: Record<string, number> = {};
+  let loanInterest = 0;
+  for (const loan of state.bank?.loans ?? []) {
+    if (loan.status !== 'active') continue;
+    const interest = Math.round(loan.remaining * loan.dailyRate * daysFraction);
+    loanInterestById[loan.id] = interest;
+    loanInterest += interest;
+  }
   const operatingExpenses = Math.round(
-    MAINTENANCE_PER_HOUR * simulatedWorkHours + (proj.deptOverhead + proj.branchExpense) * daysFraction + electricityExpenses + maintenanceExpenses + loanInterest
+    MAINTENANCE_PER_HOUR * simulatedWorkHours +
+    (proj.deptOverhead + proj.branchExpense) * daysFraction +
+    corporateExpenses + electricityExpenses + maintenanceExpenses,
   );
-  const netProfit = Math.max(0, adjGross + branchIncome - salaryExpenses - rentExpenses - operatingExpenses);
+  const taxableIncome = Math.max(0, grossRevenue + branchIncome + corporateIncome - salaryExpenses - rentExpenses - operatingExpenses - loanInterest);
+  // Phase 03's configurable filing rate is authoritative once its slice exists;
+  // legacy saves without it retain the Phase 04 corporate default.
+  const integratedTaxRate = state.phase3?.taxConfig?.ratePct !== undefined
+    ? state.phase3.taxConfig.ratePct / 100
+    : state.corporate?.taxRate ?? 0.15;
+  const taxExpenses = Math.round(taxableIncome * integratedTaxRate);
+  // Loan interest is accrued into debt, not deducted from cash a second time.
+  const netProfit = Math.round(grossRevenue + branchIncome + corporateIncome - salaryExpenses - rentExpenses - operatingExpenses - taxExpenses);
+  const savedAt = Number.isFinite(state.lastSavedAtMs) ? state.lastSavedAtMs : Date.now() - capped * 1000;
+  const periodStartMs = savedAt;
+  const periodEndMs = savedAt + capped * 1000;
+  const saveId = state.saveId || `legacy_${savedAt}`;
+  const settlementKey = `offline:${saveId}:${periodStartMs}:${periodEndMs}`;
 
   return {
     awaySeconds: capped,
     simulatedWorkHours,
     tasksCompleted,
-    grossRevenue: adjGross,
+    grossRevenue,
     branchIncome,
     electricityExpenses,
     maintenanceExpenses,
     loanInterest,
+    loanInterestById,
+    accruedExpenses: loanInterest,
     equipmentConditionLoss: Math.min(18, Math.round(tasksCompleted * 0.04 * 10) / 10),
     salaryExpenses,
     rentExpenses,
     operatingExpenses,
+    taxExpenses,
+    corporateIncome,
+    corporateExpenses,
+    taskRevenue,
+    contractPayout,
+    marketMultiplier,
+    settlementKey,
+    periodStartMs,
+    periodEndMs,
+    tasksByDepartment,
+    completedContracts: allocation.completed,
+    contractProgress: allocation.progress,
     netProfit,
     claimed: false,
   };
 }
 
 export function applyOfflineReport(state: GameState, report: OfflineReport): boolean {
-  if (!report || report.claimed) return false;
-  report.claimed = true;
-  state.cash += report.netProfit;
-  state.totalRevenue += report.grossRevenue + report.branchIncome;
-  state.totalExpenses += report.salaryExpenses + report.rentExpenses + report.operatingExpenses;
-
-  // Advance active contracts realistically with simulated offline tasks
-  let remainingTasks = report.tasksCompleted;
-  for (const ctr of state.contracts) {
-    if (ctr.status !== 'active' || remainingTasks <= 0) continue;
-    const credit = Math.min(remainingTasks, Math.max(1, Math.floor(remainingTasks / 3)));
-    ctr.tasksCompleted = Math.min(ctr.tasksRequired, ctr.tasksCompleted + credit);
-    remainingTasks -= credit;
-    if (ctr.tasksCompleted >= ctr.tasksRequired) {
-      ctr.status = 'completed';
-      state.contractsCompletedCount += 1;
-      state.cash += ctr.rewardCash;
-      state.totalRevenue += ctr.rewardCash;
-      addLedger(
-        state,
-        nextId(state, 'tx_offctr'),
-        'income',
-        'Contract Payout',
-        `Completed while away: ${ctr.title}`,
-        ctr.rewardCash
-      );
-      updateMissionProgress(state, 'contracts', 1);
-      updateAchievementProgress(state, 'contracts', state.contractsCompletedCount, true);
-    }
+  if (!report) return false;
+  if (report.claimed) {
+    state.pendingOfflineReport = null;
+    return false;
+  }
+  const nonNegativeFields = [
+    report.awaySeconds, report.simulatedWorkHours, report.tasksCompleted, report.grossRevenue,
+    report.branchIncome, report.salaryExpenses, report.rentExpenses, report.operatingExpenses,
+    report.taskRevenue ?? 0, report.contractPayout ?? 0, report.taxExpenses ?? 0,
+    report.corporateIncome ?? 0, report.corporateExpenses ?? 0, report.loanInterest ?? 0,
+  ];
+  if (nonNegativeFields.some((value) => !Number.isFinite(value) || value < 0) || !Number.isFinite(report.netProfit)) return false;
+  if (!Number.isInteger(report.tasksCompleted) || !Number.isInteger(report.awaySeconds)) return false;
+  const departmentCredits = Object.values(report.tasksByDepartment ?? {});
+  if (departmentCredits.some((value) => !Number.isInteger(value) || value < 0)) return false;
+  const hasStart = report.periodStartMs !== undefined;
+  const hasEnd = report.periodEndMs !== undefined;
+  if (hasStart !== hasEnd || (hasStart && (!Number.isFinite(report.periodStartMs) || !Number.isFinite(report.periodEndMs) || report.periodEndMs! <= report.periodStartMs!))) return false;
+  const detailedAccounting = report.taskRevenue !== undefined || report.contractPayout !== undefined || report.corporateIncome !== undefined || report.taxExpenses !== undefined || hasStart;
+  if (detailedAccounting) {
+    const taskRevenue = report.taskRevenue ?? Math.max(0, report.grossRevenue - (report.contractPayout ?? 0));
+    const expectedCashResult = taskRevenue + (report.contractPayout ?? 0) + report.branchIncome + (report.corporateIncome ?? 0)
+      - report.salaryExpenses - report.rentExpenses - report.operatingExpenses - (report.taxExpenses ?? 0);
+    if (report.netProfit !== expectedCashResult) return false;
+  }
+  const settlementKey = report.settlementKey ?? `offline:${state.saveId || 'legacy'}:${state.lastSavedAtMs || 'session'}:${state.clock.day}:${Math.round(state.simTimeSec * 100)}`;
+  const hasPeriod = Number.isFinite(report.periodStartMs) && Number.isFinite(report.periodEndMs);
+  const duplicate = state.lastOfflineSettlementKey === settlementKey || hasOfflineReceipt(settlementKey)
+    || (hasPeriod && hasOverlappingOfflineReceipt(state.saveId || 'legacy', report.periodStartMs!, report.periodEndMs!));
+  if (duplicate) {
+    state.pendingOfflineReport = null;
+    state.toastText = 'This offline period was already settled; no duplicate cash was awarded.';
+    state.toastTimer = 4;
+    return false;
   }
 
-  ensurePhase2Light(state);
-  const condLoss = report.equipmentConditionLoss ?? 0;
-  if (condLoss > 0) for (const eq of state.equipment ?? []) { eq.condition = clamp(Math.round((eq.condition - condLoss) * 10) / 10, 0, 100); if (eq.condition <= 5) eq.broken = true; }
-  if ((report.loanInterest ?? 0) > 0 && state.bank) for (const loan of state.bank.loans) if (loan.status === 'active') loan.remaining += Math.round(loan.remaining * loan.dailyRate * Math.max(1, Math.round(report.simulatedWorkHours / 10)));
+  const allocation = allocateOfflineContracts(state, report.tasksByDepartment ?? {});
+  const progress = report.contractProgress ?? allocation.progress;
+  const completed = report.completedContracts ?? allocation.completed;
+  const progressByContract = new Map<string, number>();
+  for (const item of progress) {
+    const contract = state.contracts.find((entry) => entry.id === item.contractId);
+    if (!contract || contract.status !== 'active' || !Number.isInteger(item.credit) || item.credit <= 0 || progressByContract.has(item.contractId)) return false;
+    progressByContract.set(item.contractId, item.credit);
+    if (item.credit > contract.tasksRequired - contract.tasksCompleted) return false;
+  }
+  const completedIds = new Set<string>();
+  for (const item of completed) {
+    const contract = state.contracts.find((entry) => entry.id === item.contractId);
+    if (!contract || contract.status !== 'active' || completedIds.has(item.contractId) || !progressByContract.has(item.contractId)) return false;
+    if (contract.tasksCompleted + (progressByContract.get(item.contractId) ?? 0) < contract.tasksRequired) return false;
+    completedIds.add(item.contractId);
+  }
+
+  report.claimed = true;
+  const taskRevenue = report.taskRevenue ?? Math.max(0, report.grossRevenue - (report.contractPayout ?? 0));
+  const contractPayout = report.contractPayout ?? 0;
+  const corporateIncome = report.corporateIncome ?? 0;
+  const income = taskRevenue + contractPayout + report.branchIncome + corporateIncome;
+  if (taskRevenue > 0) creditCash(state, nextId(state, 'tx_off_task'), 'Offline Task Revenue', `${report.tasksCompleted} productive tasks while away`, taskRevenue, { revenue: true, recentIncome: true });
+  if (contractPayout > 0) creditCash(state, nextId(state, 'tx_off_contract'), 'Contract Payout', 'Contracts completed while away', contractPayout, { revenue: true, recentIncome: true });
+  if (report.branchIncome > 0) creditCash(state, nextId(state, 'tx_off_branch'), 'Branch Income', 'Owned branches while away', report.branchIncome, { revenue: true, recentIncome: true });
+  if (corporateIncome > 0) creditCash(state, nextId(state, 'tx_off_corp'), 'Corporate Portfolio Income', 'Acquired businesses and partnerships while away', corporateIncome, { revenue: true, recentIncome: true });
+
+  if (report.salaryExpenses > 0) debitCash(state, nextId(state, 'tx_off_pay'), 'Payroll', 'Offline payroll settlement', report.salaryExpenses, 'operating');
+  if (report.rentExpenses > 0) debitCash(state, nextId(state, 'tx_off_rent'), 'Office Rent', 'Offline office rent settlement', report.rentExpenses, 'operating');
+  if (report.operatingExpenses > 0) debitCash(state, nextId(state, 'tx_off_opex'), 'Offline Operating Expenses', 'Utilities, maintenance, branches and portfolio costs', report.operatingExpenses, 'operating');
+  if ((report.taxExpenses ?? 0) > 0) debitCash(state, nextId(state, 'tx_off_tax'), 'Corporate Tax', 'Offline corporate tax settlement', report.taxExpenses!, 'operating');
+
+  // Accrued loan interest increases debt and expense, but is not deducted from cash again.
+  let accruedInterest = 0;
+  for (const loan of state.bank?.loans ?? []) {
+    if (loan.status !== 'active') continue;
+    const interest = report.loanInterestById?.[loan.id] ?? 0;
+    if (interest <= 0) continue;
+    loan.remaining += interest;
+    accruedInterest += interest;
+  }
+  if (accruedInterest > 0 && state.bank) {
+    state.bank.totalInterestPaid += accruedInterest;
+    state.totalExpenses += accruedInterest;
+    addLedger(state, nextId(state, 'tx_off_int'), 'expense', 'Loan Interest', 'Interest accrued while away', accruedInterest, 'operating');
+  }
+
+  for (const item of progress) {
+    const contract = state.contracts.find((entry) => entry.id === item.contractId)!;
+    contract.tasksCompleted = Math.min(contract.tasksRequired, contract.tasksCompleted + item.credit);
+  }
+  for (const item of completed) {
+    const contract = state.contracts.find((entry) => entry.id === item.contractId)!;
+    if (contract.status === 'completed') continue;
+    contract.tasksCompleted = contract.tasksRequired;
+    contract.status = 'completed';
+    state.contractsCompletedCount += 1;
+    updateMissionProgress(state, 'contracts', 1);
+    updateAchievementProgress(state, 'contracts', state.contractsCompletedCount, true);
+  }
+
+  const conditionLoss = report.equipmentConditionLoss ?? 0;
+  if (conditionLoss > 0) {
+    for (const eq of state.equipment ?? []) {
+      eq.condition = clamp(Math.round((eq.condition - conditionLoss) * 10) / 10, 0, 100);
+      if (eq.condition <= 5) eq.broken = true;
+    }
+    for (const ws of state.workstations) if (ws.occupantId) ws.condition = clamp(ws.condition - conditionLoss * 0.15, 0, 100);
+  }
+  for (const event of state.activeEvents) {
+    if (event.resolved) continue;
+    event.remainingHours -= report.simulatedWorkHours;
+    if (event.remainingHours <= 0) {
+      event.resolved = true;
+      state.eventHistory.unshift({ id: nextId(state, 'evlog'), day: state.clock.day, title: event.title, outcome: 'Ended during offline settlement', category: event.category });
+    }
+  }
   updateMissionProgress(state, 'tasks', report.tasksCompleted);
   updateAchievementProgress(state, 'tasks', report.tasksCompleted);
-  updateMissionProgress(state, 'cash_earned', report.grossRevenue + report.branchIncome);
+  updateMissionProgress(state, 'cash_earned', income);
   updateAchievementProgress(state, 'cash_earned', state.totalRevenue, true);
-  addLedger(
-    state,
-    nextId(state, 'tx_off'),
-    'income',
-    'Offline Earnings',
-    `${report.tasksCompleted} tasks + branches while away (${report.simulatedWorkHours}h)`,
-    report.netProfit
-  );
-  // Phase 03: deterministic corporate offline progression (market, competitors, investors,
-  // branches, partnerships, subsidiaries). Cash movements are applied here exactly once.
+  state.lastOfflineSettlementKey = settlementKey;
+  markOfflineReceipt(settlementKey, state.saveId || 'legacy', report.periodStartMs, report.periodEndMs);
+  // Phase 03 corporate operations use their own cash/ledger path. The Phase 04 report
+  // above remains the single office/accounting settlement and is never netted again.
   const p3Offline = phase3Offline(state, report.awaySeconds);
   if (p3Offline) {
     report.phase3Net = p3Offline.branchNet + p3Offline.partnershipNet + p3Offline.subsidiaryNet;
     report.phase3Summary = p3Offline.summary;
   }
-
   state.pendingOfflineReport = null;
-  state.toastText = `Offline earnings collected: +${formatMoney(report.netProfit)}!`;
-  state.toastTimer = 4.5;
+  state.toastText = report.netProfit >= 0 ? `Offline cash result: +${formatMoney(report.netProfit)}!` : `Offline cash loss: ${formatMoney(report.netProfit)} — see report.`;
+  state.toastTimer = 5;
   return true;
 }
+
 
 // ---------- Save & Restore (Local-First, v1 -> v2 migration!) ----------
 
 export function serializeGameState(state: GameState): string {
+  state.saveId = state.saveId || createSaveId();
   state.lastSavedAtMs = Date.now();
+  state.saveVersion = SAVE_VERSION;
+  state.saveIntegrity = createSaveIntegrity(state);
   return JSON.stringify(state);
+}
+
+function quarantineInvalidSave(raw: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(SAVE_CORRUPTED_KEY, raw);
+    window.localStorage.removeItem(SAVE_RECOVERY_KEY);
+  } catch { /* Storage may be disabled; the caller still reports failure. */ }
+}
+
+function restorePhase4Fields(state: GameState, parsed: Partial<GameState>): void {
+  const input = parsed as Partial<GameState>;
+  state.saveId = input.saveId || `legacy_${input.lastSavedAtMs ?? 0}`;
+  state.dailyTotals = input.dailyTotals ?? {};
+  state.ledger = Array.isArray(input.ledger) ? input.ledger : [];
+  state.loanInterestById = input.loanInterestById ?? {};
+  state.accruedExpenses = input.accruedExpenses ?? 0;
+  state.lastOfflineSettlementKey = input.lastOfflineSettlementKey;
+  state.contractProgress = input.contractProgress ?? [];
+  ensureCorporate(state);
+  for (const entry of state.ledger) {
+    if (!entry.financialClass) entry.financialClass = inferFinancialClass(entry.type, entry.category);
+  }
 }
 
 export function validateAndRestoreGameState(raw: string | null): GameState | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<GameState>;
+    if (parsed.saveIntegrity !== undefined && !verifySaveIntegrity(parsed)) return null;
     if (
       !parsed ||
       ![1, 2, 3, SAVE_VERSION].includes(parsed.version as number) ||
@@ -3581,6 +3968,8 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
       pendingLevelUp: null,
     };
 
+    restored.version = SAVE_VERSION;
+    restorePhase4Fields(restored, parsed);
     ensurePhase2(restored);
     ensurePhase3(restored);
     // Release orphaned chair locks & prevent double occupancy
@@ -3598,57 +3987,97 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
   }
 }
 
-export const SAVE_BACKUP_KEY = `${SAVE_STORAGE_KEY}__backup`;
-
 export function saveToLocalStorage(state: GameState): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return false;
+    state.saveStatus = 'saved';
+    const serialized = serializeGameState(state);
+    const integrity = verifySaveIntegrity(JSON.parse(serialized));
+    if (!integrity) throw new Error('Save integrity generation failed');
     const previous = window.localStorage.getItem(SAVE_STORAGE_KEY);
-    const payload = serializeGameState(state);
-    // Rotate the previous save into a backup slot before overwriting it, so a corrupted
-    // payload can always fall back to the last known-good state.
-    if (previous && previous !== payload) {
-      window.localStorage.setItem(SAVE_BACKUP_KEY, previous);
+    // Validate the candidate before replacing the only known-good save. Rotate only a
+    // valid previous payload into the backup slot, preserving Phase 04 recovery semantics.
+    if (previous) {
+      const candidate = validateAndRestoreGameState(serialized);
+      if (!candidate) return false;
     }
-    window.localStorage.setItem(SAVE_STORAGE_KEY, payload);
+    const previousValid = previous ? validateAndRestoreGameState(previous) !== null : false;
+    if (previous && previousValid && previous !== serialized) window.localStorage.setItem(SAVE_BACKUP_KEY, previous);
+    window.localStorage.setItem(SAVE_STORAGE_KEY, serialized);
+    window.localStorage.removeItem(SAVE_CORRUPTED_KEY);
     return true;
   } catch {
+    state.saveStatus = 'error';
     return false;
   }
 }
 
-export function loadFromLocalStorage(nowMs = Date.now()): GameState | null {
+function getStoredBackup(): string | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  return window.localStorage.getItem(SAVE_BACKUP_KEY) ?? window.localStorage.getItem(SAVE_LEGACY_BACKUP_KEY);
+}
+
+function restoreValidBackup(): GameState | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  const backup = getStoredBackup();
+  if (!backup) return null;
+  const state = validateAndRestoreGameState(backup);
+  if (!state) {
+    window.localStorage.removeItem(SAVE_BACKUP_KEY);
+    return null;
+  }
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
-    let state = validateAndRestoreGameState(raw);
-    let restoredFromBackup = false;
-    if (!state) {
-      // Primary save is missing or corrupt — fall back to the rotated backup.
-      state = validateAndRestoreGameState(window.localStorage.getItem(SAVE_BACKUP_KEY));
-      restoredFromBackup = Boolean(state);
-    }
-    if (!state) return null;
-    if (restoredFromBackup) {
-      state.toastText = 'Save recovered from backup.';
-      state.toastTimer = 5;
-    }
-    const rawElapsed = (nowMs - (state.lastSavedAtMs || nowMs)) / 1000;
-    const elapsedSec = Number.isFinite(rawElapsed) ? Math.min(Math.max(0, rawElapsed), MAX_OFFLINE_SECONDS) : 0;
-    const report = computeOfflineReport(state, elapsedSec);
-    if (report) {
-      state.pendingOfflineReport = report;
-    }
+    window.localStorage.setItem(SAVE_RECOVERY_KEY, backup);
+    window.localStorage.setItem(SAVE_STORAGE_KEY, backup);
     return state;
   } catch {
     return null;
   }
 }
 
+export function loadFromLocalStorage(nowMs = Date.now()): GameState | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  let raw: string | null = null;
+  try { raw = window.localStorage.getItem(SAVE_STORAGE_KEY); } catch { return null; }
+  let state = validateAndRestoreGameState(raw);
+  let source: 'primary' | 'backup' = 'primary';
+  if (!state) {
+    if (raw) quarantineInvalidSave(raw);
+    state = restoreValidBackup();
+    source = 'backup';
+  }
+  if (!state) return null;
+  state.saveStatus = source === 'backup' ? 'recovered' : 'saved';
+  const rawElapsed = (nowMs - (state.lastSavedAtMs || nowMs)) / 1000;
+  const elapsedSec = Number.isFinite(rawElapsed) ? Math.min(Math.max(0, rawElapsed), MAX_OFFLINE_SECONDS) : 0;
+  state.pendingOfflineReport = computeOfflineReport(state, elapsedSec);
+  if (source === 'backup') state.toastText = 'Save recovered from backup.';
+  return state;
+}
+
+export function restoreSavedBackup(nowMs = Date.now()): GameState | null {
+  const state = restoreValidBackup();
+  if (!state) return null;
+  const elapsedSec = Math.min(MAX_OFFLINE_SECONDS, Math.max(0, (nowMs - (state.lastSavedAtMs || nowMs)) / 1000));
+  state.pendingOfflineReport = computeOfflineReport(state, elapsedSec);
+  return state;
+}
+
+export function hasSavedBackup(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  const raw = getStoredBackup();
+  return raw ? validateAndRestoreGameState(raw) !== null : false;
+}
+
 export function clearSavedGame(): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(SAVE_STORAGE_KEY);
+      window.localStorage.removeItem(SAVE_BACKUP_KEY);
+      window.localStorage.removeItem(SAVE_LEGACY_BACKUP_KEY);
+      window.localStorage.removeItem(SAVE_RECOVERY_KEY);
+      window.localStorage.removeItem(SAVE_CORRUPTED_KEY);
+      window.localStorage.removeItem(OFFLINE_RECEIPTS_KEY);
     }
   } catch {
     // ignore

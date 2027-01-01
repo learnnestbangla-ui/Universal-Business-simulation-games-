@@ -76,6 +76,9 @@ export function GameHud({
   const isNight = state.clock.hour >= 19 || state.clock.hour < 6;
   const viewedFloor = state.viewFloorId ?? 'floor_1';
   const activeWorkers = state.employees.filter((e) => e.state === 'working').length;
+  const localize = (label: string) => state.settings.language === 'bn'
+    ? (({ Office: 'অফিস', Business: 'ব্যবসা', Mission: 'মিশন', Finance: 'অর্থ', Corp: 'কর্পোরেট', 'City Map': 'সিটি ম্যাপ' } as Record<string, string>)[label] ?? label)
+    : label;
   const p3 = state.phase3;
   const openInvestorThreads = (p3?.conversations ?? []).filter((c) => c.status === 'open').length;
   const pendingBoard = (p3?.resolutions ?? []).filter((r) => r.status === 'pending').length;
@@ -317,8 +320,8 @@ export function GameHud({
           </button>
         </div>
 
-        {/* Right Navigation Rail */}
-        <div className="pointer-events-auto flex flex-col gap-2">
+        {/* Right Navigation Rail: keep the dock reachable when Phase 03 adds more actions. */}
+        <div className="pointer-events-auto flex max-h-[60vh] flex-col gap-2 overflow-y-auto pr-1">
           <button
             type="button"
             onClick={() => onOpenModal('office_info')}
@@ -489,6 +492,7 @@ export function GameHud({
               { id: 'departments' as ModalId, label: 'Business', icon: Briefcase },
               { id: 'missions' as ModalId, label: 'Mission', icon: Play },
               { id: 'finance' as ModalId, label: 'Finance', icon: Wallet },
+              { id: 'corporate' as ModalId, label: 'Corp', icon: Briefcase },
               { id: 'city_map' as ModalId, label: 'City Map', icon: MapPin },
             ].map((item) => {
               const Icon = item.icon;
@@ -498,13 +502,13 @@ export function GameHud({
                   key={item.label}
                   type="button"
                   onClick={() => onOpenModal(item.id)}
-                  aria-label={item.label}
+                  aria-label={localize(item.label)}
                   className={`${
                     isActive ? 'clay-nav-btn-active' : 'clay-nav-btn text-[#1e3a8a]'
-                  } flex h-12 min-w-[54px] cursor-pointer flex-col items-center justify-center rounded-2xl px-2 sm:min-w-[68px]`}
+                  } flex h-12 min-w-[46px] cursor-pointer flex-col items-center justify-center rounded-2xl px-1 sm:min-w-[68px] sm:px-2`}
                 >
                   <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
-                  <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">{item.label}</span>
+                  <span className="mt-0.5 text-[10px] font-extrabold whitespace-nowrap">{localize(item.label)}</span>
                 </button>
               );
             })}

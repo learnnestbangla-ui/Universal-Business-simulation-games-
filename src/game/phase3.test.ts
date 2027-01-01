@@ -764,6 +764,7 @@ test('P03-37 save/load round-trip preserves every Phase 03 system and migrates v
   // Simulate a v3 (Phase 02) save without any Phase 03 data.
   const legacy = JSON.parse(raw);
   legacy.version = 3;
+  delete legacy.saveIntegrity; // v3 fixtures predate Phase 04 checksums.
   delete legacy.phase3;
   legacy.ownershipPct = 78;
   const migrated = validateAndRestoreGameState(JSON.stringify(legacy))!;

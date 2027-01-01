@@ -336,11 +336,12 @@ test('employee resignation triggers after 2 consecutive days of critical happine
   assert.equal(state.employees.length, startCount - 1);
 });
 
-test('save migration upgrades v1 save cleanly to v3 without losing progress', () => {
+test('save migration upgrades v1 save cleanly to v4 without losing progress', () => {
   const state = createInitialGameState();
   state.cash = 33333;
   const v1Payload = JSON.parse(serializeGameState(state));
   v1Payload.version = 1;
+  delete v1Payload.saveIntegrity; // Legacy fixtures predate save checksums.
   delete v1Payload.cityProperties;
   delete v1Payload.contracts;
   delete v1Payload.achievements;
@@ -349,7 +350,7 @@ test('save migration upgrades v1 save cleanly to v3 without losing progress', ()
 
   const restored = validateAndRestoreGameState(JSON.stringify(v1Payload));
   assert.ok(restored);
-  assert.equal(restored.version, 4); // Phase 03 SAVE_VERSION (v1/v2/v3 migrate forward)
+  assert.equal(restored.version, 4); // v1/v2/v3 saves migrate to the current format
   assert.equal(restored.cash, 33333);
   assert.equal(restored.cityProperties.length >= 5, true);
   assert.equal(restored.contracts.length >= 3, true);

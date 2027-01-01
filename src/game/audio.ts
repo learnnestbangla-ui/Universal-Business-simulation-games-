@@ -4,6 +4,8 @@ class SoundEngine {
   private musicEnabled = false;
   private sfxVolume = 0.7;
   private musicVolume = 0.3;
+  private masterVolume = 1;
+  private masterMuted = false;
   private musicTimer: number | null = null;
   private chordIndex = 0;
 
@@ -23,12 +25,26 @@ class SoundEngine {
   }
 
   private getSfxCtx(): AudioContext | null {
-    if (!this.enabled || this.sfxVolume <= 0.01) return null;
+    if (!this.enabled || this.masterMuted || this.masterVolume <= 0.01 || this.sfxVolume <= 0.01) return null;
     return this.ensureContext();
   }
 
   setEnabled(enabled: boolean) {
     this.enabled = enabled;
+  }
+
+  setMasterVolume(volume: number) {
+    this.masterVolume = Math.max(0, Math.min(1, volume));
+  }
+
+  setMasterMuted(muted: boolean) {
+    this.masterMuted = muted;
+    if (muted) this.stopMusicLoop();
+    else if (this.musicEnabled) this.startMusicLoop();
+  }
+
+  private get masterGain() {
+    return this.masterMuted ? 0 : this.masterVolume;
   }
 
   setSfxVolume(volume: number) {
@@ -56,7 +72,7 @@ class SoundEngine {
   }
 
   private playMusicChord() {
-    if (!this.musicEnabled || this.musicVolume <= 0.01) return;
+    if (!this.musicEnabled || this.masterMuted || this.masterVolume <= 0.01 || this.musicVolume <= 0.01) return;
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
 
@@ -71,7 +87,7 @@ class SoundEngine {
     this.chordIndex += 1;
 
     const now = ctx.currentTime;
-    const masterGain = 0.032 * this.musicVolume;
+    const masterGain = 0.032 * this.musicVolume * this.masterGain;
 
     chord.forEach((freq, i) => {
       const osc = ctx.createOscillator();
@@ -112,7 +128,7 @@ class SoundEngine {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(520, now);
     osc.frequency.exponentialRampToValueAtTime(760, now + 0.06);
-    gain.gain.setValueAtTime(0.11 * this.sfxVolume, now);
+    gain.gain.setValueAtTime(0.11 * this.sfxVolume * this.masterGain, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -130,7 +146,7 @@ class SoundEngine {
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, now + idx * 0.055);
-      gain.gain.setValueAtTime(0.09 * this.sfxVolume, now + idx * 0.055);
+      gain.gain.setValueAtTime(0.09 * this.sfxVolume * this.masterGain, now + idx * 0.055);
       gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.16);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -150,7 +166,7 @@ class SoundEngine {
       osc.type = 'triangle';
       const t = now + idx * 0.06;
       osc.frequency.setValueAtTime(f, t);
-      gain.gain.setValueAtTime(0.11 * this.sfxVolume, t);
+      gain.gain.setValueAtTime(0.11 * this.sfxVolume * this.masterGain, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -170,7 +186,7 @@ class SoundEngine {
       osc.type = idx === notes.length - 1 ? 'sine' : 'triangle';
       const t = now + idx * 0.075;
       osc.frequency.setValueAtTime(f, t);
-      gain.gain.setValueAtTime(0.12 * this.sfxVolume, t);
+      gain.gain.setValueAtTime(0.12 * this.sfxVolume * this.masterGain, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -189,7 +205,7 @@ class SoundEngine {
       const t = now + i * 0.095 + i * i * 0.012;
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(600 + (i % 2) * 140, t);
-      gain.gain.setValueAtTime(0.075 * this.sfxVolume, t);
+      gain.gain.setValueAtTime(0.075 * this.sfxVolume * this.masterGain, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -209,7 +225,7 @@ class SoundEngine {
       const t = now + idx * 0.08;
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, t);
-      gain.gain.setValueAtTime(0.085 * this.sfxVolume, t);
+      gain.gain.setValueAtTime(0.085 * this.sfxVolume * this.masterGain, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -227,7 +243,7 @@ class SoundEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(660, now);
     osc.frequency.setValueAtTime(880, now + 0.08);
-    gain.gain.setValueAtTime(0.08 * this.sfxVolume, now);
+    gain.gain.setValueAtTime(0.08 * this.sfxVolume * this.masterGain, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -244,7 +260,7 @@ class SoundEngine {
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(220, now);
     osc.frequency.exponentialRampToValueAtTime(140, now + 0.14);
-    gain.gain.setValueAtTime(0.07 * this.sfxVolume, now);
+    gain.gain.setValueAtTime(0.07 * this.sfxVolume * this.masterGain, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     osc.connect(gain);
     gain.connect(ctx.destination);

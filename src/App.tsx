@@ -5,6 +5,7 @@ import { TitleLogoSvg } from './components/GameIcons';
 import { ManagementModals, type ModalActions } from './components/ManagementModals';
 import { Phase2Modals, type Phase2ModalActions } from './components/Phase2Modals';
 import { Phase2SystemsModals, type Phase2SystemsActions } from './components/Phase2SystemsModals';
+import { Phase4Modals, type Phase4Actions } from './components/Phase4Modals';
 import { Phase3Modals } from './components/Phase3Modals';
 import { createPhase3Actions, type Phase3Actions } from './game/phase3Actions';
 import { ThoughtBubblesOverlay } from './components/ThoughtBubblesOverlay';
@@ -17,6 +18,7 @@ import {
 } from './game/OfficeScene';
 import {
   acceptContract,
+  advanceTutorial,
   applyOfflineReport,
   cancelContract,
   claimAchievement,
@@ -32,6 +34,7 @@ import {
   decorateRoom,
   demoteEmployee,
   dismissLevelUpBanner,
+  dismissTutorial,
   generateManagerRequests,
   grantBonus,
   grantLeave,
@@ -57,6 +60,7 @@ import {
   fireEmployee,
   hireEmployee,
   loadFromLocalStorage,
+  restoreSavedBackup,
   negotiateEmployeeSalary,
   performLuckySpin,
   promoteEmployee,
@@ -79,7 +83,15 @@ import {
   upgradeWorkstationPart,
 } from './game/simulation';
 import {
-} from './game/phase3';
+  acquireBusiness,
+  appointExecutive,
+  castBoardVote,
+  declineAcquisition,
+  proposeBoardMotion,
+  removeExecutive,
+  respondToPartnership,
+  resolveBoardMotion,
+} from './game/corporate';
 import type { GameScreen, GameState, ModalId } from './game/types';
 
 function shouldAutostart(): boolean {
@@ -103,6 +115,8 @@ export default function App() {
     soundEngine.setSfxVolume(stateRef.current.settings.sfxVolume);
     soundEngine.setMusicVolume(stateRef.current.settings.musicVolume);
     soundEngine.setMusicEnabled(stateRef.current.settings.musicEnabled);
+    soundEngine.setMasterVolume(stateRef.current.settings.masterVolume ?? 1);
+    soundEngine.setMasterMuted(stateRef.current.settings.masterMuted ?? false);
   }
 
   const [screen, setScreen] = useState<GameScreen>(() => (shouldAutostart() ? 'playing' : 'title'));
@@ -138,6 +152,13 @@ export default function App() {
     document.body.dataset.state = screen;
   }, [screen]);
 
+  useEffect(() => {
+    const settings = stateRef.current.settings;
+    document.body.style.zoom = String(settings.uiScale ?? 1);
+    document.documentElement.lang = settings.language ?? 'en';
+    document.body.classList.toggle('reduce-motion', settings.reduceMotion ?? false);
+  }, [uiVersion, screen]);
+
   const startGame = useCallback(() => {
     soundEngine.unlockFromGesture();
     soundEngine.playClick();
@@ -145,7 +166,7 @@ export default function App() {
       document.activeElement.blur();
     }
     setScreen('playing');
-    setActiveModal('none');
+    setActiveModal(stateRef.current.settings.tutorialEnabled && stateRef.current.tutorial?.active ? 'tutorial' : 'none');
     forceUiSync();
   }, [forceUiSync]);
 
@@ -259,6 +280,7 @@ export default function App() {
     });
     sceneRef.current = controller;
     controller.applyGraphicsQuality(stateRef.current.settings.graphicsQuality ?? detectRenderQuality());
+    controller.applyAnimationSettings(stateRef.current.settings.animationQuality ?? 'high', stateRef.current.settings.reduceMotion ?? false);
     // QA/debug handle for the documented performance procedure (read-only usage).
     (window as unknown as { __ubeScene?: unknown }).__ubeScene = controller;
 
@@ -512,6 +534,19 @@ export default function App() {
       if (patch.graphicsQuality !== undefined) {
         sceneRef.current?.applyGraphicsQuality(patch.graphicsQuality);
       }
+      if (patch.masterVolume !== undefined) soundEngine.setMasterVolume(patch.masterVolume);
+      if (patch.masterMuted !== undefined) soundEngine.setMasterMuted(patch.masterMuted);
+      if (patch.animationQuality !== undefined || patch.reduceMotion !== undefined) {
+        sceneRef.current?.applyAnimationSettings(
+          patch.animationQuality ?? stateRef.current.settings.animationQuality ?? 'high',
+          patch.reduceMotion ?? stateRef.current.settings.reduceMotion ?? false,
+        );
+      }
+      if (patch.uiScale !== undefined) document.body.style.zoom = String(patch.uiScale);
+      if (patch.language !== undefined) document.documentElement.lang = patch.language;
+      if (patch.tutorialEnabled !== undefined && stateRef.current.tutorial) {
+        stateRef.current.tutorial.active = patch.tutorialEnabled && !stateRef.current.tutorial.completed;
+      }
       saveToLocalStorage(stateRef.current);
       forceUiSync();
     },
@@ -522,6 +557,7 @@ export default function App() {
       forceUiSync();
     },
     onResetGame: () => {
+      if (stateRef.current.settings.confirmDestructive !== false && typeof window !== 'undefined' && !window.confirm('Reset the company and delete the local save? This cannot be undone.')) return;
       clearSavedGame();
       stateRef.current = createInitialGameState();
       setSelectedEmpId(null);
@@ -710,6 +746,53 @@ export default function App() {
 
   // Read live state (uiVersion forces fresh render on throttled sync ticks)
   void uiVersion;
+  const handleCorporateResult = (result: { ok: boolean; error?: string; message?: string }) => {
+    if (!result.ok) {
+      soundEngine.playError();
+      if (result.error) showToast(result.error);
+    } else {
+      soundEngine.playNotify();
+      saveToLocalStorage(stateRef.current);
+      if (result.message) showToast(result.message);
+    }
+    forceUiSync();
+  };
+
+  const phase4Actions: Phase4Actions = {
+    onClose: actions.onClose,
+    onOpenModal: actions.onOpenModal,
+    onAppointExecutive: (employeeId, role) => handleCorporateResult(appointExecutive(stateRef.current, employeeId, role)),
+    onRemoveExecutive: (executiveId) => handleCorporateResult(removeExecutive(stateRef.current, executiveId)),
+    onProposeMotion: (input) => handleCorporateResult(proposeBoardMotion(stateRef.current, input)),
+    onVote: (motionId, memberId, choice) => handleCorporateResult(castBoardVote(stateRef.current, motionId, memberId, choice)),
+    onResolveMotion: (motionId) => handleCorporateResult(resolveBoardMotion(stateRef.current, motionId)),
+    onAcquire: (offerId) => handleCorporateResult(acquireBusiness(stateRef.current, offerId)),
+    onDeclineAcquisition: (offerId) => handleCorporateResult(declineAcquisition(stateRef.current, offerId)),
+    onPartnership: (partnershipId, action) => handleCorporateResult(respondToPartnership(stateRef.current, partnershipId, action)),
+    onRestoreBackup: () => {
+      const restored = restoreSavedBackup();
+      if (!restored) {
+        showToast('No valid backup is available.');
+        soundEngine.playError();
+      } else {
+        stateRef.current = restored;
+        stateRef.current.saveStatus = 'recovered';
+        stateRef.current.toastText = 'Valid backup restored. Your previous save was preserved.';
+        stateRef.current.toastTimer = 5;
+        soundEngine.playNotify();
+        saveToLocalStorage(stateRef.current);
+      }
+      forceUiSync();
+    },
+    onTutorialStep: (step) => {
+      advanceTutorial(stateRef.current, step);
+      saveToLocalStorage(stateRef.current);
+      if (step >= 4) actions.onClose();
+      forceUiSync();
+    },
+    onDismissTutorial: () => { dismissTutorial(stateRef.current); saveToLocalStorage(stateRef.current); actions.onClose(); },
+  };
+
   const state = stateRef.current;
 
   return (
@@ -823,6 +906,12 @@ export default function App() {
             state={state}
             activeModal={activeModal}
             actions={phase2SystemsActions}
+          />
+
+          <Phase4Modals
+            state={state}
+            activeModal={activeModal}
+            actions={phase4Actions}
           />
 
           <Phase3Modals

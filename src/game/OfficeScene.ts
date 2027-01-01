@@ -145,6 +145,8 @@ export class OfficeSceneController {
   // Loop & FX
   private frameId = 0;
   private disposed = false;
+  private animationQuality: 'low' | 'high' = 'high';
+  private reduceMotion = false;
   private lastTimeMs = performance.now();
   private bubbleBroadcastAcc = 0;
   private gains3D: ActiveGain3D[] = [];
@@ -319,9 +321,15 @@ export class OfficeSceneController {
     this.targetZoom = 1.0;
   }
 
+  public applyAnimationSettings(quality: 'low' | 'high', reduceMotion: boolean) {
+    this.animationQuality = quality;
+    this.reduceMotion = reduceMotion;
+    this.animStride = reduceMotion || quality === 'low' ? 3 : this.quality === 'high' ? 1 : this.quality === 'balanced' ? 2 : 3;
+  }
+
   public applyGraphicsQuality(quality: RenderQuality) {
     this.quality = quality === 'high' || quality === 'balanced' || quality === 'low' ? quality : 'balanced';
-    this.animStride = this.quality === 'high' ? 1 : this.quality === 'balanced' ? 2 : 3;
+    this.animStride = this.reduceMotion || this.animationQuality === 'low' ? 3 : this.quality === 'high' ? 1 : this.quality === 'balanced' ? 2 : 3;
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
       return;
@@ -600,6 +608,7 @@ export class OfficeSceneController {
   }
 
   private animateCharacters(state: GameState, nowSec: number) {
+    if (this.reduceMotion || this.animationQuality === 'low') nowSec = 0;
     const sel = this.cb.getSelection();
     this.animFrame = (this.animFrame + 1) % 6;
     let idx = 0;
@@ -854,6 +863,7 @@ export class OfficeSceneController {
   }
 
   private animateEnvironment(state: GameState, nowSec: number, dt: number) {
+    if (this.reduceMotion || this.animationQuality === 'low') { nowSec = 0; dt = 0; }
     // 1. Moving outdoor cars on front road
     for (const car of this.plantSet.movingCars) {
       car.group.position.x += car.speed * car.dir * dt;
