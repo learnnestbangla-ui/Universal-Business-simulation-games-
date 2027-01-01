@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   FastForward,
   Info,
+  Lock,
   Mail,
   MapPin,
   Minus,
@@ -42,6 +43,7 @@ import {
 interface GameHudProps {
   state: GameState;
   activeModal: ModalId;
+  onSwitchFloor: (floorId: string) => void;
   onOpenModal: (modal: ModalId) => void;
   onSetSpeed: (speed: 0 | 1 | 2 | 4) => void;
   onZoom: (delta: number) => void;
@@ -52,6 +54,7 @@ interface GameHudProps {
 export function GameHud({
   state,
   activeModal,
+  onSwitchFloor,
   onOpenModal,
   onSetSpeed,
   onZoom,
@@ -69,6 +72,7 @@ export function GameHud({
   const activeEventsCount = state.activeEvents.filter((e) => !e.resolved).length;
   const xpPct = Math.min(100, Math.round((state.xp / Math.max(1, state.xpToNext)) * 100));
   const isNight = state.clock.hour >= 19 || state.clock.hour < 6;
+  const viewedFloor = state.viewFloorId ?? 'floor_1';
   const activeWorkers = state.employees.filter((e) => e.state === 'working').length;
 
   return (
@@ -144,6 +148,19 @@ export function GameHud({
               {state.energy}/{state.maxEnergy}
             </span>
           </button>
+        </div>
+
+        {/* Floor Switcher (real stacked floors) */}
+        <div className="pointer-events-auto hidden shrink-0 items-center gap-1 rounded-2xl border-[3px] border-white bg-[#dbeafe]/95 p-1 shadow-[0_4px_0_#2563eb] sm:flex" role="tablist" aria-label="Office floor">
+          {(state.floors ?? []).map((f) => {
+            const active = viewedFloor === f.id;
+            const label = f.id === 'floor_1' ? 'F1' : f.id === 'floor_2' ? 'F2' : 'F3';
+            return (
+              <button key={f.id} type="button" role="tab" aria-selected={active} aria-label={f.unlocked ? `View ${f.name}` : `${f.name} locked`} disabled={!f.unlocked} onClick={() => onSwitchFloor(f.id)} className={`${active ? 'clay-btn-blue' : f.unlocked ? 'clay-nav-btn text-[#1e3a8a]' : 'text-slate-400'} flex h-8 min-w-[40px] cursor-pointer items-center justify-center gap-0.5 rounded-xl px-1.5 font-display text-xs font-bold disabled:cursor-not-allowed disabled:opacity-60`}>
+                {!f.unlocked && <Lock className="h-3 w-3" />}{label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Clock, Speed & Settings Cluster */}

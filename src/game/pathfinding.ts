@@ -17,7 +17,11 @@ function toWorld(ix: number, iz: number): Vec2 {
   };
 }
 
-export function buildBlockedGrid(workstations: Workstation[]): Uint8Array {
+export function workstationFloorId(ws: Workstation): string {
+  return ws.floorId ?? 'floor_1';
+}
+
+export function buildBlockedGrid(workstations: Workstation[], floorId = 'floor_1'): Uint8Array {
   const { cols, rows, cellSize, minX, minZ } = OFFICE_BOUNDS;
   const grid = new Uint8Array(cols * rows);
   const pad = 0.22;
@@ -39,8 +43,9 @@ export function buildBlockedGrid(workstations: Workstation[]): Uint8Array {
     markRect(obs.minX, obs.maxX, obs.minZ, obs.maxZ);
   }
 
-  // Mark desks as blocked (chairs remain approachable via standPos)
+  // Mark desks as blocked (chairs remain approachable via standPos) — per floor!
   for (const ws of workstations) {
+    if (workstationFloorId(ws) !== floorId) continue;
     const hw = ws.isExecutive ? 1.15 : 0.78;
     const hd = ws.isExecutive ? 0.58 : 0.42;
     markRect(ws.deskPos.x - hw, ws.deskPos.x + hw, ws.deskPos.z - hd, ws.deskPos.z + hd);
@@ -74,7 +79,8 @@ function findNearestWalkable(
 export function findPath(
   from: Vec2,
   to: Vec2,
-  workstations: Workstation[]
+  workstations: Workstation[],
+  floorId = 'floor_1'
 ): Vec2[] {
   // Handle outdoor exit/entrance straight-line segments around south doorway (x=0, z=7.5)
   const fromOutside = from.z > OFFICE_BOUNDS.maxZ - 0.1;
@@ -86,15 +92,15 @@ export function findPath(
 
   const doorInside = { x: 0.0, z: 6.4 };
   if (fromOutside) {
-    const innerPath = findPath(doorInside, to, workstations);
+    const innerPath = findPath(doorInside, to, workstations, floorId);
     return [doorInside, ...innerPath];
   }
   if (toOutside) {
-    const innerPath = findPath(from, doorInside, workstations);
+    const innerPath = findPath(from, doorInside, workstations, floorId);
     return [...innerPath, { x: to.x, z: to.z }];
   }
 
-  const grid = buildBlockedGrid(workstations);
+  const grid = buildBlockedGrid(workstations, floorId);
   const { cols, rows } = OFFICE_BOUNDS;
   const startRaw = toGrid(from.x, from.z);
   const goalRaw = toGrid(to.x, to.z);
@@ -179,7 +185,13 @@ export function findPath(
   }
 
   if (!found) {
-    return [{ x: to.x, z: to.z }];
+    // Navigation recovery: route via the floor lobby hub (always connected) rather than through walls.
+    const hub = { x: 0.0, z: 3.4 };
+    const leg1 = findPath(from, hub, workstations, floorId);
+    const leg2 = findPath(hub, to, workstations, floorId);
+    const merged = [...leg1, ...leg2];
+    // Avoid infinite recursion artifacts: if hub legs also collapsed to direct jumps, return direct.
+    return merged.length > 0 ? merged : [{ x: to.x, z: to.z }];
   }
 
   const rawPoints: Vec2[] = [];
@@ -219,8 +231,8 @@ export function findPath(
   return simplified;
 }
 
-export function isPointBlocked(x: number, z: number, workstations: Workstation[]): boolean {
-  const grid = buildBlockedGrid(workstations);
+export function isPointBlocked(x: number, z: number, workstations: Workstation[], floorId = 'floor_1'): boolean {
+  const grid = buildBlockedGrid(workstations, floorId);
   const { ix, iz } = toGrid(x, z);
   return grid[iz * OFFICE_BOUNDS.cols + ix] === 1;
 }

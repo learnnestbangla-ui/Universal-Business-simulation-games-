@@ -288,12 +288,12 @@ test('P02-15 department assignment: transfer updates employee, manager and task'
   assert.equal(emp.activeTask?.type, 'it_support_ticket');
 });
 
-test('P02-16/17 manager requests: broken equipment generates request + CEO notification, approve repairs', () => {
+test('P02-16/17 manager requests: broken equipment generates maintenance request + CEO notification, approve repairs', () => {
   const state = rich(createInitialGameState());
   const eq = state.equipment!.find((e) => e.workstationId === 'ws_2')!;
   eq.condition = 10; eq.broken = true;
   generateManagerRequests(state);
-  const req = (state.managerRequests ?? []).find((r) => r.departmentId === 'marketing' && r.kind === 'equipment');
+  const req = (state.managerRequests ?? []).find((r) => r.departmentId === 'marketing' && r.kind === 'maintenance');
   assert.ok(req, 'expected marketing equipment request');
   assert.equal(state.messages.some((m) => m.subject.includes('Marketing') && m.category === 'manager'), true);
   const res = respondToManagerRequest(state, req!.id, 'approve');
@@ -307,7 +307,7 @@ test('P02-16b manager request postpone then reject flow', () => {
   const eq = state.equipment!.find((e) => e.workstationId === 'ws_2')!;
   eq.condition = 10; eq.broken = true;
   generateManagerRequests(state);
-  const req = (state.managerRequests ?? []).find((r) => r.kind === 'equipment')!;
+  const req = (state.managerRequests ?? []).find((r) => r.kind === 'maintenance')!;
   assert.ok(req);
   assert.equal(respondToManagerRequest(state, req.id, 'postpone').ok, true);
   assert.equal(req.status, 'postponed');

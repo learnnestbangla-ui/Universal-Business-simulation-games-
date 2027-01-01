@@ -67,6 +67,7 @@ import {
   saveToLocalStorage,
   setDepartmentBudget,
   stepSimulation,
+  switchViewFloor,
   togglePropertyManager,
   trainEmployee,
   triggerRandomEvent,
@@ -164,6 +165,11 @@ export default function App() {
         } else if (screenRef.current === 'paused') {
           setScreen('playing');
         }
+      } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
+        const fid = e.code === 'Digit1' ? 'floor_1' : e.code === 'Digit2' ? 'floor_2' : 'floor_3';
+        const r = switchViewFloor(stateRef.current, fid);
+        if (!r.ok && r.error) { stateRef.current.toastText = r.error; stateRef.current.toastTimer = 3; }
+        forceUiSync();
       } else if (e.code === 'KeyP' && activeModal === 'none') {
         e.preventDefault();
         setScreen((prev) => (prev === 'playing' ? 'paused' : prev === 'paused' ? 'playing' : prev));
@@ -209,6 +215,7 @@ export default function App() {
           revenue: t.revenue,
           x: t.x,
           z: t.z,
+          y: (t.y ?? 0) + 1.55,
         }));
 
         if (mode === 'playing' && taskGains.length > 0) {
@@ -728,6 +735,12 @@ export default function App() {
           <GameHud
             state={state}
             activeModal={activeModal}
+            onSwitchFloor={(fid) => {
+              const r = switchViewFloor(stateRef.current, fid);
+              if (r.ok) soundEngine.playClick();
+              else { soundEngine.playError(); if (r.error) showToast(r.error); }
+              forceUiSync();
+            }}
             onOpenModal={(m) => {
               soundEngine.playClick();
               setActiveModal(m);

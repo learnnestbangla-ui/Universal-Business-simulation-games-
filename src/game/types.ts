@@ -50,6 +50,7 @@ export type EmployeeState =
   | 'working'
   | 'thinking'
   | 'taking_break'
+  | 'using_elevator'
   | 'drinking_coffee'
   | 'eating'
   | 'using_restroom'
@@ -228,7 +229,7 @@ export interface ManagerRequest {
   departmentId: DepartmentId;
   managerId: string | null;
   managerName: string;
-  kind: 'hire' | 'equipment' | 'budget' | 'repair' | 'training';
+  kind: 'hire' | 'equipment' | 'budget' | 'repair' | 'training' | 'salary' | 'expansion' | 'maintenance' | 'contract';
   message: string;
   cost: number;
   status: 'pending' | 'approved' | 'rejected' | 'postponed';
@@ -321,6 +322,13 @@ export interface Employee {
   shiftPattern?: ShiftPattern;
   weekendShift?: boolean;
   overtimeApproved?: boolean;
+  floorId?: string;
+  targetFloorId?: string | null;
+  elevatorFromFloorId?: string | null;
+  elevatorToFloorId?: string | null;
+  rideProgress?: number;
+  pendingDestPos?: Vec2 | null;
+  pendingAfterState?: EmployeeState | null;
   leaveUntilDay?: number;
   totalSalaryEarned?: number;
 }
@@ -621,4 +629,5 @@ export interface GameState {
   financialHistory?: FinancialSnapshot[];
   holidays?: number[];
   customDepartmentCounter?: number;
+  viewFloorId?: string;
 }

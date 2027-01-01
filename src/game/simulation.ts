@@ -3,7 +3,10 @@ import {
   CHARACTER_APPEARANCES,
   CONTRACT_POOL,
   DAILY_REWARDS,
+  ELEVATOR_POINT,
   FLOOR_EXPANSION_COST,
+  floorHeightFor,
+  floorIndexFor,
   HIRE_CANDIDATE_POOL,
   HIRE_COST,
   INITIAL_ACHIEVEMENTS,
@@ -298,6 +301,13 @@ export function normalizeEmployeeProfile(emp: Employee, seed = 0) {
   emp.managerId = emp.managerId ?? null;
   emp.relationships = emp.relationships ?? {};
   emp.workHistory = emp.workHistory ?? [`Joined as ${emp.position}`];
+  emp.floorId = emp.floorId ?? 'floor_1';
+  emp.targetFloorId = emp.targetFloorId ?? null;
+  emp.elevatorFromFloorId = emp.elevatorFromFloorId ?? null;
+  emp.elevatorToFloorId = emp.elevatorToFloorId ?? null;
+  emp.rideProgress = emp.rideProgress ?? 0;
+  emp.pendingDestPos = emp.pendingDestPos ?? null;
+  emp.pendingAfterState = emp.pendingAfterState ?? null;
   emp.shiftPattern = emp.shiftPattern ?? 'standard';
   emp.weekendShift = emp.weekendShift ?? false;
   emp.overtimeApproved = emp.overtimeApproved ?? false;
@@ -337,6 +347,13 @@ export function ensurePhase2(state: GameState): GameState {
   for (const def of INITIAL_WORKSTATIONS) {
     if (!state.workstations.some((w) => w.id === def.id)) state.workstations.push({ ...def, deskPos: { ...def.deskPos }, chairPos: { ...def.chairPos }, standPos: { ...def.standPos } });
   }
+  for (const ws of state.workstations) ws.floorId = ws.floorId ?? 'floor_1';
+  for (const emp of state.employees) {
+    const ws = state.workstations.find((w) => w.id === emp.assignedWorkstationId);
+    if (ws && !emp.floorId) emp.floorId = ws.floorId ?? 'floor_1';
+    if (!emp.floorId) emp.floorId = ws?.floorId ?? 'floor_1';
+  }
+  if (!state.viewFloorId || !state.floors.some((f) => f.id === state.viewFloorId && f.unlocked)) state.viewFloorId = 'floor_1';
   state.employees.forEach((e, i) => normalizeEmployeeProfile(e, i));
   return state;
 }
@@ -666,7 +683,14 @@ export function reserveChair(state: GameState, emp: Employee, workstationId: str
   return true;
 }
 
-function startWalkingTo(state: GameState, emp: Employee, target: Vec2, nextState: Employee['state']) {
+export function getElevatorRoutePoints(fromFloorId?: string | null, toFloorId?: string | null): Vec2[] {
+  const from = fromFloorId ?? 'floor_1';
+  const to = toFloorId ?? 'floor_1';
+  if (from === to) return [{ ...ELEVATOR_POINT }];
+  return [{ ...ELEVATOR_POINT }, { ...ELEVATOR_POINT }];
+}
+
+function startWalkingTo(state: GameState, emp: Employee, target: Vec2, nextState: Employee['state'], destFloorId?: string) {
   if (emp.seated) {
     releaseChair(state, emp);
     const ws = state.workstations.find((w) => w.id === emp.assignedWorkstationId);
@@ -674,8 +698,20 @@ function startWalkingTo(state: GameState, emp: Employee, target: Vec2, nextState
       emp.position2D = { x: ws.standPos.x, z: ws.standPos.z };
     }
   }
+  const currentFloor = emp.floorId ?? 'floor_1';
+  const wantedFloor = destFloorId ?? currentFloor;
   emp.target2D = { ...target };
-  emp.waypoints = findPath(emp.position2D, target, state.workstations);
+  if (wantedFloor !== currentFloor) {
+    // Walk to the elevator on this floor first — never teleport between floors.
+    emp.targetFloorId = wantedFloor;
+    emp.pendingDestPos = { ...target };
+    emp.pendingAfterState = nextState;
+    emp.waypoints = findPath(emp.position2D, { ...ELEVATOR_POINT }, state.workstations, currentFloor);
+    emp.state = 'walking';
+    emp.nextStateAfterWalk = 'using_elevator';
+    return;
+  }
+  emp.waypoints = findPath(emp.position2D, target, state.workstations, currentFloor);
   emp.state = 'walking';
   emp.nextStateAfterWalk = nextState;
 }
@@ -772,6 +808,7 @@ export function createInitialGameState(): GameState {
     financialHistory: [],
     holidays: [...OFFICE_HOLIDAYS],
     customDepartmentCounter: 0,
+    viewFloorId: 'floor_1',
   };
   seedInitialEquipment(state);
   state.candidates = seedCandidates(state);
@@ -847,11 +884,11 @@ export function createInitialGameState(): GameState {
       else if (idx === 1) setBubble(emp, 'Finish this report!', 'thought', 'idea', 8);
       else if (idx === 2) setBubble(emp, 'Shipping code sprint!', 'thought', 'bug', 7.5);
     } else if (isCoffee) {
-      emp.waypoints = findPath(emp.position2D, OFFICE_POINTS.coffeeBar, state.workstations);
+      emp.waypoints = findPath(emp.position2D, OFFICE_POINTS.coffeeBar, state.workstations, 'floor_1');
       emp.target2D = { ...OFFICE_POINTS.coffeeBar };
       setBubble(emp, 'Coffee time!', 'thought', 'coffee', 7);
     } else {
-      emp.waypoints = findPath(emp.position2D, ws.standPos, state.workstations);
+      emp.waypoints = findPath(emp.position2D, ws.standPos, state.workstations, 'floor_1');
       emp.target2D = { ...ws.standPos };
       emp.nextStateAfterWalk = 'sitting_down';
       setBubble(emp, 'Morning team!', 'speech', 'clock', 6);
@@ -898,7 +935,7 @@ export function createInitialGameState(): GameState {
 }
 
 export interface SimulationEvents {
-  taskCompleted?: Array<{ employeeId: string; revenue: number; x: number; z: number; title: string }>;
+  taskCompleted?: Array<{ employeeId: string; revenue: number; x: number; z: number; y?: number; title: string }>;
   notification?: string;
   eventSpawned?: ActiveGameEvent;
   levelUp?: boolean;
@@ -1113,16 +1150,17 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
 
   emp.productivityCache = calculateEmployeeProductivity(state, emp);
 
-  if (!isWorkHours && emp.state !== 'leaving_office' && emp.state !== 'going_home' && emp.state !== 'off_duty') {
+  if (!isWorkHours && emp.state !== 'leaving_office' && emp.state !== 'going_home' && emp.state !== 'off_duty' && emp.state !== 'using_elevator' && emp.nextStateAfterWalk !== 'using_elevator') {
     setBubble(emp, 'See you tomorrow!', 'speech', 'clock', 5);
     emp.conversationPartnerId = null;
-    startWalkingTo(state, emp, OFFICE_POINTS.entranceOutside, 'going_home');
+    startWalkingTo(state, emp, OFFICE_POINTS.entranceOutside, 'going_home', 'floor_1');
     emp.state = 'leaving_office';
     return;
   }
 
   if (isWorkHours && emp.state === 'off_duty') {
     emp.position2D = { ...OFFICE_POINTS.entranceOutside };
+    emp.floorId = 'floor_1'; emp.targetFloorId = null; emp.pendingDestPos = null; emp.pendingAfterState = null; emp.rideProgress = 0;
     emp.state = 'entering_office';
     emp.stateTimer = 0.6;
     emp.needs.energy = clamp(Math.max(emp.needs.energy, 85), 0, 100);
@@ -1141,7 +1179,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       emp.stateTimer -= dt;
       if (emp.stateTimer <= 0) {
         if (ws && ws.unlocked && (!ws.occupantId || ws.occupantId === emp.id)) {
-          startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+          startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
         } else {
           emp.state = 'finding_workstation';
         }
@@ -1155,7 +1193,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
         state.workstations.find((w) => w.unlocked && !w.occupantId);
       if (openWs) {
         emp.assignedWorkstationId = openWs.id;
-        startWalkingTo(state, emp, openWs.standPos, 'sitting_down');
+        startWalkingTo(state, emp, openWs.standPos, 'sitting_down', openWs.floorId ?? 'floor_1');
       } else {
         emp.state = 'checking_phone';
         emp.stateTimer = 4;
@@ -1181,6 +1219,17 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
         } else if (nextState === 'going_home') {
           emp.state = 'going_home';
           emp.stateTimer = 0.5;
+        } else if (nextState === 'using_elevator') {
+          const fromF = emp.floorId ?? 'floor_1';
+          const toF = emp.targetFloorId ?? fromF;
+          emp.elevatorFromFloorId = fromF;
+          emp.elevatorToFloorId = toF;
+          emp.position2D = { ...ELEVATOR_POINT };
+          emp.facingRad = Math.PI;
+          emp.state = 'using_elevator';
+          emp.stateTimer = 1.5 * Math.max(1, Math.abs(floorIndexFor(toF) - floorIndexFor(fromF)));
+          emp.rideProgress = 0;
+          setBubble(emp, toF === 'floor_1' ? 'Elevator down...' : 'Elevator up...', 'thought', 'clock', 3);
         } else {
           emp.state = nextState;
           if (nextState === 'drinking_coffee') {
@@ -1209,6 +1258,29 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
           } else {
             emp.stateTimer = 3.5;
           }
+        }
+      }
+      return;
+    }
+
+    case 'using_elevator': {
+      emp.stateTimer -= dt;
+      const fromF = emp.elevatorFromFloorId ?? emp.floorId ?? 'floor_1';
+      const toF = emp.elevatorToFloorId ?? emp.targetFloorId ?? fromF;
+      const total = 1.5 * Math.max(1, Math.abs(floorIndexFor(toF) - floorIndexFor(fromF)));
+      emp.rideProgress = clamp(1 - emp.stateTimer / total, 0, 1);
+      if (emp.stateTimer <= 0) {
+        emp.floorId = toF;
+        emp.rideProgress = 1;
+        const dest = emp.pendingDestPos;
+        const after = emp.pendingAfterState ?? 'sitting_down';
+        emp.targetFloorId = null; emp.pendingDestPos = null; emp.pendingAfterState = null;
+        emp.elevatorFromFloorId = null; emp.elevatorToFloorId = null;
+        if (dest) {
+          startWalkingTo(state, emp, dest, after as Employee['state'], toF);
+        } else {
+          emp.state = after as Employee['state'];
+          emp.stateTimer = 1.2;
         }
       }
       return;
@@ -1255,17 +1327,17 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
 
       if (emp.needs.bladder >= 82) {
         setBubble(emp, 'Need restroom!', 'thought', 'restroom', 4);
-        startWalkingTo(state, emp, OFFICE_POINTS.restroomInside, 'using_restroom');
+        startWalkingTo(state, emp, OFFICE_POINTS.restroomInside, 'using_restroom', 'floor_1');
         return;
       }
       if ((emp.needs.thirst ?? 0) >= 80) {
         setBubble(emp, 'Need water!', 'thought', 'coffee', 4);
-        startWalkingTo(state, emp, OFFICE_POINTS.waterCooler, 'drinking_water');
+        startWalkingTo(state, emp, OFFICE_POINTS.waterCooler, 'drinking_water', 'floor_1');
         return;
       }
       if ((emp.needs.recreation ?? 60) <= 22 && isRoomUnlocked(state, 'lounge')) {
         setBubble(emp, 'Need a lounge break!', 'thought', 'chat', 4);
-        startWalkingTo(state, emp, OFFICE_POINTS.loungeSpotA, 'relaxing');
+        startWalkingTo(state, emp, OFFICE_POINTS.loungeSpotA, 'relaxing', 'floor_1');
         return;
       }
       if (state.infrastructure?.active && !emp.bubble) {
@@ -1273,26 +1345,26 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       }
       if (emp.needs.energy <= 24) {
         setBubble(emp, 'Need coffee!', 'thought', 'coffee', 4);
-        startWalkingTo(state, emp, OFFICE_POINTS.coffeeBar, 'drinking_coffee');
+        startWalkingTo(state, emp, OFFICE_POINTS.coffeeBar, 'drinking_coffee', 'floor_1');
         return;
       }
       if (emp.needs.hunger >= 78 || (isLunchHour && emp.needs.hunger >= 48)) {
         const spot = emp.id.charCodeAt(emp.id.length - 1) % 2 === 0 ? OFFICE_POINTS.lunchTableA : OFFICE_POINTS.lunchTableB;
         setBubble(emp, 'Lunch time!', 'thought', 'food', 4);
-        startWalkingTo(state, emp, spot, 'eating');
+        startWalkingTo(state, emp, spot, 'eating', 'floor_1');
         return;
       }
       if (emp.needs.social <= 26 && state.employees.length > 1) {
         const idx = Math.floor((state.simTimeSec + emp.name.length) % (OFFICE_POINTS.chatSpots.length + 1));
         if (idx === OFFICE_POINTS.chatSpots.length) {
           setBubble(emp, 'Heading to meeting!', 'speech', 'chart', 4);
-          startWalkingTo(state, emp, OFFICE_POINTS.meetingRoomSpot, 'meeting_manager');
+          startWalkingTo(state, emp, OFFICE_POINTS.meetingRoomSpot, 'meeting_manager', 'floor_1');
         } else {
           const spot = OFFICE_POINTS.chatSpots[idx];
           setBubble(emp, 'Quick chat!', 'speech', 'chat', 4);
           const nearest = state.employees.filter((e) => e.id !== emp.id && e.state !== 'off_duty').sort((a2, b2) => Math.hypot(a2.position2D.x - spot.x, a2.position2D.z - spot.z) - Math.hypot(b2.position2D.x - spot.x, b2.position2D.z - spot.z))[0];
           emp.conversationPartnerId = nearest?.id ?? null;
-          startWalkingTo(state, emp, spot, 'gossiping');
+          startWalkingTo(state, emp, spot, 'gossiping', 'floor_1');
         }
         return;
       }
@@ -1346,6 +1418,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
             revenue,
             x: ws.deskPos.x,
             z: ws.deskPos.z,
+            y: floorHeightFor(emp.floorId ?? ws.floorId),
             title: task.title,
           });
         }
@@ -1376,7 +1449,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       emp.needs.energy = clamp(emp.needs.energy + dt * 14 * coffeeBonus, 0, 100);
       emp.needs.stress = clamp(emp.needs.stress - dt * 8, 0, 100);
       if (emp.stateTimer <= 0) {
-        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
         else emp.state = 'finding_workstation';
       }
       return;
@@ -1388,7 +1461,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       emp.needs.energy = clamp(emp.needs.energy + dt * 6, 0, 100);
       emp.needs.stress = clamp(emp.needs.stress - dt * 5, 0, 100);
       if (emp.stateTimer <= 0) {
-        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
         else emp.state = 'finding_workstation';
       }
       return;
@@ -1400,7 +1473,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       emp.needs.bladder = clamp(emp.needs.bladder - dt * 28 * rrBonus, 0, 100);
       emp.needs.hygiene = clamp((emp.needs.hygiene ?? 70) + dt * 18 * rrBonus, 0, 100);
       if (emp.stateTimer <= 0) {
-        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
         else emp.state = 'finding_workstation';
       }
       return;
@@ -1420,7 +1493,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
           if (partner) recordSocialInteraction(state, emp, partner, emp.needs.stress < 75);
         }
         emp.conversationPartnerId = null;
-        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
         else emp.state = 'finding_workstation';
       }
       return;
@@ -1431,7 +1504,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       emp.needs.thirst = clamp((emp.needs.thirst ?? 25) - dt * 22, 0, 100);
       emp.needs.hygiene = clamp((emp.needs.hygiene ?? 70) + dt * 4, 0, 100);
       if (emp.stateTimer <= 0) {
-        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
         else emp.state = 'finding_workstation';
       }
       return;
@@ -1445,7 +1518,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       emp.needs.stress = clamp(emp.needs.stress - dt * 10, 0, 100);
       emp.needs.energy = clamp(emp.needs.energy + dt * 3, 0, 100);
       if (emp.stateTimer <= 0) {
-        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
         else emp.state = 'finding_workstation';
       }
       return;
@@ -1467,7 +1540,7 @@ function stepEmployeeAI(state: GameState, emp: Employee, dt: number, events: Sim
       }
       if (emp.stateTimer <= 0) {
         if (emp.seated && ws) emp.state = 'working';
-        else if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down');
+        else if (ws) startWalkingTo(state, emp, ws.standPos, 'sitting_down', ws.floorId ?? 'floor_1');
         else emp.state = 'finding_workstation';
       }
       return;
@@ -2130,7 +2203,7 @@ export function expandOfficeFloor(state: GameState): { ok: boolean; error?: stri
   if (state.floors) { const f2 = state.floors.find((f) => f.id === 'floor_2'); if (f2) f2.unlocked = true; }
   state.dailyOfficeRent += 600;
   for (const ws of state.workstations) {
-    ws.unlocked = true;
+    if ((ws.floorId ?? 'floor_1') !== 'floor_3') ws.unlocked = true;
   }
   state.upgradesPurchased += 1;
   addLedger(
@@ -2360,7 +2433,7 @@ export function reassignEmployeeWorkstation(state: GameState, employeeId: string
   releaseChair(state, emp);
   emp.assignedWorkstationId = workstationId;
   if (emp.state !== 'off_duty' && emp.state !== 'going_home') {
-    startWalkingTo(state, emp, targetWs.standPos, 'sitting_down');
+    startWalkingTo(state, emp, targetWs.standPos, 'sitting_down', targetWs.floorId ?? 'floor_1');
   }
   return { ok: true };
 }
@@ -2673,8 +2746,8 @@ export function unlockFloor(state: GameState, floorId: string): { ok: boolean; e
     if (state.cash < floor.unlockCost) return { ok: false, error: `Need ${formatMoney(floor.unlockCost)} cash.` };
     state.cash -= floor.unlockCost; state.totalExpenses += floor.unlockCost;
     floor.unlocked = true; state.dailyOfficeRent += 900; state.upgradesPurchased += 1;
-    for (const ws of state.workstations) ws.unlocked = true;
-    const wing = (state.rooms ?? []).find((r) => r.id === 'room_reception_wing'); if (wing) wing.unlocked = true;
+    for (const ws of state.workstations) if ((ws.floorId ?? 'floor_1') === 'floor_3') ws.unlocked = true;
+    for (const r of state.rooms ?? []) if (r.floorId === 'floor_3') { r.unlocked = true; r.level = Math.max(1, r.level); }
     addLedger(state, nextId(state, 'tx_fl3'), 'expense', 'Expansion', 'Unlocked Floor 3 Executive Deck', floor.unlockCost);
     grantPlayerXp(state, 150); state.toastText = 'Floor 3 Executive Deck unlocked!'; state.toastTimer = 5;
     return { ok: true };
@@ -2837,6 +2910,7 @@ function createEmployeeFromCandidate(state: GameState, cand: CandidateProfile, w
     workEthic: cand.workEthic, potential: cand.potential, experienceYears: cand.experienceYears,
     managerId: state.departments[cand.departmentId]?.managerId ?? null, relationships: {}, workHistory: [`Hired as ${cand.role} (${cand.tier})`],
     shiftPattern: 'standard', weekendShift: false, overtimeApproved: false, leaveUntilDay: 0, totalSalaryEarned: 0,
+    floorId: (state.workstations.find((w) => w.id === wsId)?.floorId ?? 'floor_1'),
   };
   emp.productivityCache = calculateEmployeeProductivity(state, emp);
   return emp;
@@ -2897,6 +2971,7 @@ export function grantLeave(state: GameState, employeeId: string, days: number = 
   const d = clamp(Math.round(days), 1, 7);
   emp.leaveUntilDay = state.clock.day + d;
   emp.workHistory = [...(emp.workHistory ?? []), `Granted ${d}d leave`];
+  emp.floorId = 'floor_1'; emp.targetFloorId = null; emp.pendingDestPos = null; emp.pendingAfterState = null; emp.rideProgress = 0;
   releaseChair(state, emp);
   emp.state = 'off_duty'; emp.position2D = { ...OFFICE_POINTS.entranceOutside }; emp.bubble = null;
   emp.needs.energy = clamp(emp.needs.energy + 25, 0, 100); emp.needs.stress = clamp(emp.needs.stress - 30, 0, 100);
@@ -2941,6 +3016,21 @@ export function createCustomDepartment(state: GameState, name: string): { ok: bo
   pushMessage(state, { senderName: 'CEO Office', senderRole: 'Management', category: 'manager', subject: `New Department: ${clean}`, body: `Department "${clean}" created. Transfer employees into it from employee profiles.` });
   grantPlayerXp(state, 40);
   return { ok: true, department: dept };
+}
+
+export function switchViewFloor(state: GameState, floorId: string): { ok: boolean; error?: string } {
+  ensurePhase2Light(state);
+  const floor = state.floors!.find((f) => f.id === floorId);
+  if (!floor) return { ok: false, error: 'Floor not found.' };
+  if (!floor.unlocked) return { ok: false, error: `${floor.name} is locked. Unlock it in Expansion first.` };
+  state.viewFloorId = floorId;
+  state.toastText = `Viewing ${floor.name}`;
+  state.toastTimer = 2.5;
+  return { ok: true };
+}
+
+export function getViewFloorHeight(state: GameState): number {
+  return floorHeightFor(state.viewFloorId ?? 'floor_1');
 }
 
 export function getDepartmentStats(state: GameState, departmentId: DepartmentId) {
@@ -2991,7 +3081,8 @@ export function generateManagerRequests(state: GameState): ManagerRequest[] {
     const eqs = (state.equipment ?? []).filter((eq) => eq.workstationId && wsIds.has(eq.workstationId));
     const brokenEq = eqs.find((eq) => eq.broken);
     const lowCond = eqs.length && eqs.reduce((a, e) => a + e.condition, 0) / eqs.length < 60;
-    if ((brokenEq || lowCond) && !already('equipment')) add('equipment', brokenEq ? `Our ${brokenEq.name} is broken and hurting output. Please approve repair/replacement.` : `Our computers are outdated (avg condition ${Math.round(eqs.reduce((a, e) => a + e.condition, 0) / eqs.length)}%). Productivity is decreasing — approve an equipment budget.`, brokenEq ? 1800 : 2600);
+    if (brokenEq && !already('maintenance')) add('maintenance', `Maintenance needed: our ${brokenEq.name} is broken and hurting output. Please authorize a repair visit.`, 1800);
+    else if (lowCond && !already('equipment')) add('equipment', `Our computers are outdated (avg condition ${Math.round(eqs.reduce((a, e) => a + e.condition, 0) / eqs.length)}%). Productivity is decreasing — approve an equipment budget.`, 2600);
     // Active contract understaffed
     const ctr = state.contracts.find((c) => c.status === 'active' && c.departmentId === dept.id);
     if (ctr && members.length < (ctr.requiredEmployees ?? 1) && !already('hire')) add('hire', `Contract "${ctr.title}" needs ${(ctr.requiredEmployees ?? 1)} staff but we have ${members.length}. We need an additional employee.`, 3200);
@@ -3001,6 +3092,15 @@ export function generateManagerRequests(state: GameState): ManagerRequest[] {
     // Training when morale low
     const lowHappy = members.some((e) => e.happiness < 50);
     if (lowHappy && !already('training')) add('training', `Team morale is low in ${dept.name}. A training session would recommend boosting skills and motivation.`, TRAIN_COST);
+    // Salary concern: unhappy member paid below the department average
+    const unhappy = members.filter((e) => e.happiness < 58).sort((x, y) => x.salaryPerDay - y.salaryPerDay)[0];
+    if (unhappy && !already('salary')) add('salary', `${unhappy.name} raised a salary concern (happiness ${Math.round(unhappy.happiness)}%, ${formatMoney(unhappy.salaryPerDay)}/day). A $150/day adjustment would retain them.`, 150);
+    // Expansion: department has filled every desk assigned to it
+    const deptDesks = state.workstations.filter((w) => w.departmentId === dept.id && w.unlocked).length;
+    if (deptDesks > 0 && members.length >= deptDesks && !already('expansion')) add('expansion', `Our workspace is full (${members.length}/${deptDesks} desks). We request department expansion space.`, 8000);
+    // Contract update: active contract making progress
+    const progressCtr = state.contracts.find((c) => c.status === 'active' && c.departmentId === dept.id && c.tasksCompleted > 0);
+    if (progressCtr && !already('contract')) add('contract', `Contract update: "${progressCtr.title}" is ${progressCtr.tasksCompleted}/${progressCtr.tasksRequired} tasks done. Team requests recognition for delivery.`, 0);
     // Infrastructure repair routed via IT/Ops
     if ((dept.id === 'it' || dept.id === 'operations') && state.infrastructure?.active && !already('repair')) add('repair', state.infrastructure.outageKind === 'power_outage' ? 'Power outage affecting the office. Please authorize repairs.' : `Infrastructure fault (${state.infrastructure.outageKind}) needs authorized repair.`, state.infrastructure.repairCost || 1800);
   }
@@ -3051,6 +3151,42 @@ export function respondToManagerRequest(state: GameState, requestId: string, act
     if (target) { target.skill = Math.min(100, target.skill + 8); target.happiness = clamp(target.happiness + 10, 0, 100); target.motivation = clamp((target.motivation ?? 70) + 10, 5, 100); target.productivityCache = calculateEmployeeProductivity(state, target); setBubble(target, 'Training complete!', 'thought', 'idea', 5); }
     addLedger(state, nextId(state, 'tx_mgr_tr'), 'expense', 'Training', `${state.departments[req.departmentId].name} training session`, req.cost);
     effect = target ? `Trained ${target.name} (+8 skill).` : 'Training delivered.';
+  } else if (req.kind === 'salary') {
+    const members = state.employees.filter((e) => e.departmentId === req.departmentId).sort((x, y) => x.salaryPerDay - y.salaryPerDay);
+    const target = members.find((e) => e.happiness < 58) ?? members[0];
+    if (!target) return { ok: false, error: 'No employee to adjust.' };
+    if (state.cash < req.cost) return { ok: false, error: `Need ${formatMoney(req.cost)} cash.` };
+    // Salary raise is a recurring payroll commitment (no one-off charge beyond first-day goodwill is taken from cash)
+    target.salaryPerDay += req.cost;
+    target.happiness = clamp(target.happiness + 14, 0, 100);
+    target.motivation = clamp((target.motivation ?? 70) + 8, 5, 100);
+    target.careerSatisfaction = clamp((target.careerSatisfaction ?? 65) + 10, 0, 100);
+    target.workHistory = [...(target.workHistory ?? []), `Salary raised to ${formatMoney(target.salaryPerDay)}/day after manager request`];
+    setBubble(target, 'Raise approved!', 'speech', 'money', 5);
+    effect = `Raised ${target.name} to ${formatMoney(target.salaryPerDay)}/day.`;
+  } else if (req.kind === 'expansion') {
+    const locked = (state.rooms ?? []).find((r) => !r.unlocked && state.floors?.find((f) => f.id === r.floorId)?.unlocked);
+    if (locked && state.cash >= locked.unlockCost) {
+      const res = unlockRoom(state, locked.id);
+      if (!res.ok) return res;
+      effect = `Expanded workspace: unlocked ${locked.name}.`;
+    } else {
+      const dept: any = state.departments[req.departmentId];
+      dept.budgetPct = clamp((dept.budgetPct ?? 100) + 25, 50, 150);
+      effect = `No room affordable right now — ${dept.name} budget raised to ${dept.budgetPct}% as expansion support.`;
+    }
+  } else if (req.kind === 'maintenance') {
+    if (state.cash < req.cost) return { ok: false, error: `Need ${formatMoney(req.cost)} cash.` };
+    state.cash -= req.cost; state.totalExpenses += req.cost;
+    const members2 = state.employees.filter((e) => e.departmentId === req.departmentId);
+    const wsIds2 = new Set(members2.map((e) => e.assignedWorkstationId).filter(Boolean) as string[]);
+    let fixed2 = 0;
+    for (const eq of state.equipment ?? []) if (eq.workstationId && wsIds2.has(eq.workstationId) && eq.broken) { eq.condition = 100; eq.broken = false; fixed2++; }
+    addLedger(state, nextId(state, 'tx_mgr_mnt'), 'expense', 'Equipment Maintenance', `${state.departments[req.departmentId].name} maintenance visit`, req.cost);
+    effect = fixed2 > 0 ? `Maintenance repaired ${fixed2} broken item(s) in ${state.departments[req.departmentId].name}.` : 'Maintenance visit completed; no broken items found.';
+  } else if (req.kind === 'contract') {
+    for (const e of state.employees) if (e.departmentId === req.departmentId) e.happiness = clamp(e.happiness + 4, 0, 100);
+    effect = `Contract progress acknowledged — ${state.departments[req.departmentId].name} team morale boosted.`;
   } else if (req.kind === 'repair') {
     if (state.infrastructure?.active) { const r = startInfrastructureRepair(state); if (!r.ok) return r; effect = 'Infrastructure repair authorized and underway.'; }
     else effect = 'No active fault; facilities scheduled a check.';
@@ -3413,6 +3549,7 @@ export function validateAndRestoreGameState(raw: string | null): GameState | nul
       financialHistory: Array.isArray((parsed as any).financialHistory) ? (parsed as any).financialHistory : [],
       holidays: Array.isArray((parsed as any).holidays) ? (parsed as any).holidays : [...OFFICE_HOLIDAYS],
       customDepartmentCounter: typeof (parsed as any).customDepartmentCounter === 'number' ? (parsed as any).customDepartmentCounter : 0,
+      viewFloorId: typeof (parsed as any).viewFloorId === 'string' ? (parsed as any).viewFloorId : 'floor_1',
       workstations: mergedWorkstations,
       employees: validEmployees,
       cityProperties:

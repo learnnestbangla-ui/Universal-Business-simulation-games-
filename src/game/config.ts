@@ -85,6 +85,10 @@ export const STATIC_OBSTACLES: RectObstacle[] = [
   { id: 'sofa_south', minX: 2.9, maxX: 4.7, minZ: 5.5, maxZ: 6.4 },
   { id: 'sofa_north', minX: 2.9, maxX: 4.7, minZ: 2.2, maxZ: 3.0 },
   { id: 'lounge_table', minX: 3.2, maxX: 4.4, minZ: 3.8, maxZ: 4.7 },
+  // Elevator shaft footprint (west-south lobby; employees approach its door at (-9.0, 6.7) from the north)
+  { id: 'elevator_shaft', minX: -10.0, maxX: -9.55, minZ: 6.05, maxZ: 7.45 },
+  // Reception desk near entrance (visitor side stays open at x > -2.2)
+  { id: 'reception_desk', minX: -3.6, maxX: -2.2, minZ: 6.0, maxZ: 6.85 },
   // Manager / CEO office low glass divider (doorway open at x = 4.4..6.4, z = -1.2)
   { id: 'ceo_divider_west', minX: 4.2, maxX: 4.5, minZ: -7.4, maxZ: -2.4 },
   { id: 'ceo_divider_south_r', minX: 6.4, maxX: 9.9, minZ: -1.45, maxZ: -1.15 },
@@ -101,6 +105,9 @@ export const INITIAL_WORKSTATIONS: Workstation[] = [
   { id: 'ws_8', label: 'Sales Desk S2', departmentId: 'sales', isExecutive: false, unlocked: true, deskPos: { x: -2.6, z: 4.3 }, chairPos: { x: -2.6, z: 5.35 }, standPos: { x: -2.6, z: 6.2 }, facingRad: Math.PI, computerLevel: 1, deskLevel: 1, chairLevel: 1, condition: 100, occupantId: null },
   { id: 'ws_11', label: 'Floor2 Desk R1', departmentId: 'rnd', isExecutive: false, unlocked: false, floorId: 'floor_2', deskPos: { x: 2.6, z: 0.4 }, chairPos: { x: 2.6, z: 1.45 }, standPos: { x: 2.6, z: 2.35 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
   { id: 'ws_12', label: 'Floor2 Desk I1', departmentId: 'it', isExecutive: false, unlocked: false, floorId: 'floor_2', deskPos: { x: 0.2, z: -6.0 }, chairPos: { x: 0.2, z: -4.95 }, standPos: { x: 0.2, z: -4.05 }, facingRad: Math.PI, computerLevel: 3, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
+  { id: 'ws_13', label: 'Executive Desk E3', departmentId: 'management', isExecutive: true, unlocked: false, floorId: 'floor_3', deskPos: { x: 5.4, z: -3.6 }, chairPos: { x: 5.4, z: -2.55 }, standPos: { x: 5.4, z: -1.65 }, facingRad: Math.PI, computerLevel: 3, deskLevel: 3, chairLevel: 3, condition: 100, occupantId: null },
+  { id: 'ws_14', label: 'Support Desk S3', departmentId: 'support', isExecutive: false, unlocked: false, floorId: 'floor_3', deskPos: { x: -5.4, z: -3.6 }, chairPos: { x: -5.4, z: -2.55 }, standPos: { x: -5.4, z: -1.65 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
+  { id: 'ws_15', label: 'Marketing Desk M3', departmentId: 'marketing', isExecutive: false, unlocked: false, floorId: 'floor_3', deskPos: { x: 0.2, z: 4.3 }, chairPos: { x: 0.2, z: 5.35 }, standPos: { x: 0.2, z: 6.2 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
   // Expansion desks unlocked when Floor Expansion is purchased!
   { id: 'ws_9', label: 'Growth Desk G1', departmentId: 'marketing', isExecutive: false, unlocked: false, deskPos: { x: 2.6, z: -2.2 }, chairPos: { x: 2.6, z: -1.15 }, standPos: { x: 2.6, z: -0.25 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
   { id: 'ws_10', label: 'Tech Desk T2', departmentId: 'development', isExecutive: false, unlocked: false, deskPos: { x: 0.2, z: 4.3 }, chairPos: { x: 0.2, z: 5.35 }, standPos: { x: 0.2, z: 6.2 }, facingRad: Math.PI, computerLevel: 2, deskLevel: 2, chairLevel: 2, condition: 100, occupantId: null },
@@ -397,7 +404,10 @@ export const INITIAL_ROOMS: OfficeRoom[] = [
   { id: 'room_corridor', name: 'Main Corridor', kind: 'corridor', floorId: 'floor_1', point: { x: 0, z: 3.4 }, unlocked: true, level: 1, decorationLevel: 1, zone: 'circulation', description: 'Links entrance, lobby and every room/floor so staff can navigate.', unlockCost: 0, renovateCost: 5000 },
   { id: 'room_storage', name: 'Storage Room', kind: 'storage', floorId: 'floor_1', point: { x: -8.2, z: 3.1 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'operations', description: 'Stores spare equipment; cuts daily maintenance cost by 20%.', unlockCost: 8000, renovateCost: 3000 },
   { id: 'room_rnd', name: 'R&D Lab', kind: 'rnd', floorId: 'floor_2', point: { x: 2.6, z: 0.4 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'work', description: 'Research lab for the R&D department; boosts R&D contract progress.', unlockCost: 18000, renovateCost: 8000 },
-  { id: 'room_reception_wing', name: 'Client Reception Wing', kind: 'reception', floorId: 'floor_2', point: { x: 0.2, z: 6.2 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'public', description: 'Premium client waiting area on Floor 2; +happiness and valuation.', unlockCost: 12000, renovateCost: 5500 },
+  { id: 'room_reception_wing', name: 'Client Reception Wing', kind: 'reception', floorId: 'floor_3', point: { x: 0.2, z: 6.2 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'public', description: 'Premium client waiting area on Floor 3; +happiness and valuation.', unlockCost: 12000, renovateCost: 5500 },
+  { id: 'room_boardroom', name: 'Executive Boardroom', kind: 'meeting', floorId: 'floor_3', point: { x: 5.4, z: -3.6 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'executive', description: 'Floor 3 boardroom with executive desks; management syncs ride the elevator up.', unlockCost: 20000, renovateCost: 9000 },
+  { id: 'room_support_hub', name: 'Customer Support Hub', kind: 'work', floorId: 'floor_3', point: { x: -5.4, z: -3.6 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'work', description: 'Floor 3 support desk wing for the Customer Support department.', unlockCost: 10000, renovateCost: 5000 },
+  { id: 'room_server2', name: 'Floor 2 IT Workshop', kind: 'server', floorId: 'floor_2', point: { x: 0.2, z: -4.05 }, unlocked: false, level: 0, decorationLevel: 0, zone: 'operations', description: 'IT workshop beside the Floor 2 IT desk; boosts IT work output.', unlockCost: 9000, renovateCost: 6000 },
 ];
 
 export interface EquipmentTemplate { category: string; name: string; quality: number; energyWatts: number; productivityBonus: number; comfortBonus: number; purchaseCost: number; maintenancePerDay: number; }
@@ -421,6 +431,18 @@ export const EQUIPMENT_CATALOG: EquipmentTemplate[] = [
   { category: 'ac', name: 'Air Conditioning Unit', quality: 68, energyWatts: 600, productivityBonus: 0.03, comfortBonus: 0.11, purchaseCost: 4800, maintenancePerDay: 30 },
 ];
 
+export const FLOOR_HEIGHT = 3.4;
+export const ELEVATOR_POINT = { x: -9.0, z: 6.7 };
+export function floorHeightFor(floorId?: string | null): number {
+  if (floorId === 'floor_2') return FLOOR_HEIGHT;
+  if (floorId === 'floor_3') return FLOOR_HEIGHT * 2;
+  return 0;
+}
+export function floorIndexFor(floorId?: string | null): number {
+  if (floorId === 'floor_2') return 1;
+  if (floorId === 'floor_3') return 2;
+  return 0;
+}
 export const ELECTRICITY_RATE_PER_KWH = 0.22;
 export const GENERATOR_COST = 15000;
 export const LOAN_DAILY_RATE = 0.002;
