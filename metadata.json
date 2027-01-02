@@ -1,6 +1,0 @@
-{
-  "name": "Universal Business Empire",
-  "description": "Living isometric 3D office business simulation game — Build, Manage, and Grow your company with autonomous employees, real work tasks, needs, day/night cycles, and offline-first progression.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
