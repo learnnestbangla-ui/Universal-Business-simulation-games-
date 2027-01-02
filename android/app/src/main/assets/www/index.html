@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1d4d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Office Empire — Business Tycoon</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/design.css">
+  <link rel="stylesheet" href="css/screens.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="world"></canvas>
+    <div id="screen-layer"></div>
+    <div id="popup-layer"></div>
+    <div id="toast-layer"></div>
+  </div>
+  <script src="js/core/utils.js"></script>
+  <script src="js/data/config.js"></script>
+  <script src="js/sim/state.js"></script>
+  <script src="js/sim/economy.js"></script>
+  <script src="js/sim/world.js"></script>
+  <script src="js/sim/employees.js"></script>
+  <script src="js/sim/business.js"></script>
+  <script src="js/sim/progression.js"></script>
+  <script src="js/sim/save.js"></script>
+  <script src="js/sim/engine.js"></script>
+  <script src="js/render/sprites.js"></script>
+  <script src="js/render/iso.js"></script>
+  <script src="js/ui/components.js"></script>
+  <script src="js/ui/screens.js"></script>
+  <script src="js/ui/screens_extra.js"></script>
+  <script src="js/ui/popups.js"></script>
+  <script src="js/ui/app.js"></script>
+  <script>
+    (function () {
+      if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+        navigator.serviceWorker.register('sw.js').catch(function () {});
+      }
+      OE.boot();
+    })();
+  </script>
+</body>
+</html>

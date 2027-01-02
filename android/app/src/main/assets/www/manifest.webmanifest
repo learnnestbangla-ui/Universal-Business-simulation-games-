@@ -1,0 +1,13 @@
+{
+  "name": "Office Empire — Business Tycoon",
+  "short_name": "Office Empire",
+  "description": "Offline 2.5D isometric business tycoon simulation for Android touchscreens.",
+  "start_url": "index.html",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0b1d4d",
+  "theme_color": "#0b1d4d",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
